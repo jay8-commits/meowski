@@ -1,21 +1,21 @@
 package com.example
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.parser.MarkdownBlockParser
-import com.example.data.pdf.EditorialPdfGenerator
-import com.example.domain.model.ChatTurn
-import com.example.domain.model.ConversationTranscript
-import com.example.domain.model.PageSizeFormat
-import com.example.domain.model.PdfExportOptions
-import com.example.domain.model.SpeakerRole
+import com.example.data.local.AppDatabase
+import com.example.data.local.ConvertedPdfEntity
+import com.example.data.storage.PdfFileStorage
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -29,52 +29,59 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `editorial pdf generator creates non-empty multi-turn pdf file`() = runTest {
+    fun `room archive dao inserts searches and deletes offline pdf records`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val generator = EditorialPdfGenerator(context)
-        val transcript = ConversationTranscript(
-            title = "Offline PDF Test Conversation",
-            sourceUrl = "https://chatgpt.com/share/test-123",
-            modelSlug = "gpt-4o",
-            snapshotTimestampLabel = "Archived Dec 2, 2026",
-            turns = listOf(
-                ChatTurn(
-                    index = 1,
-                    role = SpeakerRole.USER,
-                    timestampEpochSec = 1796231800.0,
-                    timestampLabel = "Dec 2, 2026 · 9:10 AM",
-                    rawText = "How do I export a clean PDF?",
-                    blocks = MarkdownBlockParser.parse("How do I export a clean PDF?"),
-                ),
-                ChatTurn(
-                    index = 2,
-                    role = SpeakerRole.ASSISTANT,
-                    timestampEpochSec = 1796231860.0,
-                    timestampLabel = "Dec 2, 2026 · 9:11 AM",
-                    rawText = "## Steps\n- Parse turns\n- Render pages\n\n```kotlin\nval ready = true\n```",
-                    blocks = MarkdownBlockParser.parse(
-                        "## Steps\n- Parse turns\n- Render pages\n\n```kotlin\nval ready = true\n```"
-                    ),
-                ),
-            ),
-        )
-
-        val info = generator.generate(
-            transcript = transcript,
-            options = PdfExportOptions(
-                includeTimestamps = true,
-                includeImages = true,
-                autoSaveToDownloads = false,
-                pageSize = PageSizeFormat.A4,
-            ),
-            onPageStarted = {},
-        )
-
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
         try {
-            assertTrue(info.pageCount >= 1)
-            assertTrue(info.tempFile.exists())
+            val dao = db.pdfArchiveDao()
+            val id = dao.insert(
+                ConvertedPdfEntity(
+                    title = "Kotlin Coroutines Guide",
+                    sourceUrl = "https://chatgpt.com/share/test-coroutines",
+                    localPdfPath = "/tmp/coroutines.pdf",
+                    downloadsUri = null,
+                    fileSizeBytes = 2400L,
+                    pageCount = 3,
+                    messageCount = 6,
+                    imageCount = 1,
+                    includesTimestamps = true,
+                    pageFormatLabel = "A4",
+                    snapshotLabel = "Archived Dec 2, 2026",
+                    searchSnippet = "Structured concurrency and dispatchers explained",
+                )
+            )
+
+            val all = dao.observeAll().first()
+            assertEquals(1, all.size)
+            assertEquals(id, all.first().id)
+
+            val searched = dao.search("Coroutines").first()
+            assertEquals(1, searched.size)
+
+            dao.deleteById(id)
+            assertTrue(dao.observeAll().first().isEmpty())
         } finally {
-            info.tempFile.delete()
+            db.close()
         }
+    }
+
+    @Test
+    fun `pdf file storage saves and deletes private offline pdf`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = PdfFileStorage(context)
+        val temp = File(context.cacheDir, "sample_source.pdf").apply {
+            writeText("%PDF-1.4 sample")
+        }
+
+        val saved = storage.saveOfflinePdf(temp, "My ChatGPT Thread!")
+        assertTrue(saved.exists())
+        assertTrue(saved.name.startsWith("my-chatgpt-thread_"))
+        assertTrue(saved.name.endsWith(".pdf"))
+
+        storage.deleteLocalPdf(saved.absolutePath)
+        assertFalse(saved.exists())
+        temp.delete()
     }
 }

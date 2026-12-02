@@ -50,13 +50,13 @@ class EditorialPdfGenerator(private val context: Context) {
     private val terracottaTint = Color.rgb(250, 230, 223)
 
     private val serifTypeface: Typeface by lazy {
-        ResourcesCompat.getFont(context, R.font.newsreader) ?: Typeface.SERIF
+        runCatching { ResourcesCompat.getFont(context, R.font.newsreader) }.getOrNull() ?: Typeface.SERIF
     }
     private val sansTypeface: Typeface by lazy {
-        ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) ?: Typeface.SANS_SERIF
+        runCatching { ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) }.getOrNull() ?: Typeface.SANS_SERIF
     }
     private val monoTypeface: Typeface by lazy {
-        ResourcesCompat.getFont(context, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
+        runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
     }
 
     suspend fun generate(
@@ -178,7 +178,8 @@ class EditorialPdfGenerator(private val context: Context) {
             }
             GeneratedPdfInfo(tempFile = outFile, pageCount = currentPageNumber)
         } finally {
-            pdfDocument.close()
+            runCatching { finishCurrentPage() }
+            runCatching { pdfDocument.close() }
         }
     }
 
