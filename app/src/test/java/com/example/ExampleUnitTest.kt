@@ -21,6 +21,9 @@ class ExampleUnitTest {
         val withQuery = "https://chatgpt.com/share/6b104c09-d8a8-83ec-b06e-4d4317f54002?ogimg=plain"
         assertEquals(withQuery, ChatGptShareParser.extractValidShareUrl(withQuery))
 
+        val privateChat = "https://chatgpt.com/c/6b104c09-d8a8-83ec-b06e-4d4317f54002"
+        assertEquals(privateChat, ChatGptShareParser.extractValidShareUrl(privateChat))
+
         assertNull(ChatGptShareParser.extractValidShareUrl("https://google.com/search?q=hello"))
     }
 
@@ -60,6 +63,39 @@ class ExampleUnitTest {
         assertEquals(
             "https://chatgpt.com/backend-api/estuary/content?id=123",
             parsed.turns[1].images[0].sourceUrl,
+        )
+
+        val apiWrappedJson = """
+            {
+              "title": "ChatGPT - Backend Test",
+              "apiData": {
+                "title": "Backend API Chat",
+                "model_slug": "gpt-4o",
+                "current_node": "n2",
+                "mapping": {
+                  "root": { "id": "root", "parent": null, "children": ["n1"] },
+                  "n1": {
+                    "id": "n1", "parent": "root", "children": ["n2"],
+                    "message": { "author": { "role": "user" }, "create_time": 1796231800, "content": { "content_type": "text", "parts": ["Show me an image"] } }
+                  },
+                  "n2": {
+                    "id": "n2", "parent": "n1", "children": [],
+                    "message": { "author": { "role": "assistant" }, "create_time": 1796231860, "content": { "content_type": "multimodal_text", "parts": ["Here you go", { "content_type": "image_asset_pointer", "asset_pointer": "sediment://file_abc" }] } }
+                  }
+                }
+              },
+              "domTurnImages": [
+                [],
+                [{ "url": "https://files.oaiusercontent.com/signed-image.png", "alt": "Generated" }]
+              ]
+            }
+        """.trimIndent()
+        val apiParsed = ChatGptShareParser.parseBridgeJson(apiWrappedJson, "https://chatgpt.com/c/abc")
+        assertNotNull(apiParsed)
+        assertEquals("Backend API Chat", apiParsed!!.title)
+        assertEquals(
+            "https://files.oaiusercontent.com/signed-image.png",
+            apiParsed.turns[1].images[0].sourceUrl,
         )
     }
 

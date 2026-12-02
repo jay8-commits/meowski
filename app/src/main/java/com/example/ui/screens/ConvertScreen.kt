@@ -152,11 +152,21 @@ fun ConvertScreen(
         conversionState is ConversionState.RenderingPdf ||
         conversionState is ConversionState.SavingFiles
 
+    androidx.compose.runtime.LaunchedEffect(conversionState) {
+        val err = conversionState as? ConversionState.Error
+        if (err != null) {
+            snackbarHostState.showSnackbar(err.message)
+        }
+    }
+
     if (conversionState is ConversionState.NeedsInteractiveVerification) {
-        val verifyUrl = (conversionState as ConversionState.NeedsInteractiveVerification).url
+        val verifyState = conversionState as ConversionState.NeedsInteractiveVerification
         WebVerificationSheet(
-            url = verifyUrl,
-            onExtractedJson = { json -> viewModel.onBrowserBridgeExtracted(json) },
+            url = verifyState.url,
+            autoExtract = verifyState.autoExtract,
+            onExtractedJson = { json, resolvedUrl ->
+                viewModel.onBrowserBridgeExtracted(json, resolvedUrl)
+            },
             onError = { msg -> viewModel.onBrowserVerificationFailed(msg) },
             onDismiss = { viewModel.cancelInteractiveVerification() },
         )
@@ -480,6 +490,24 @@ fun ConvertScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                focusManager.clearFocus()
+                                viewModel.openChatGptLoginBrowser()
+                            },
+                            enabled = !isProcessing,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("open_chatgpt_login_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_open_chatgpt_login),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                         }
                     }
                 }

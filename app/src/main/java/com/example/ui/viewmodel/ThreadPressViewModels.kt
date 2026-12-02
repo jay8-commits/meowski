@@ -119,18 +119,36 @@ class ConvertViewModel(
     }
 
     fun openInteractiveVerification() {
-        val shareUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value) ?: return
-        _conversionState.value = ConversionState.NeedsInteractiveVerification(shareUrl)
+        val shareUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value)
+            ?: "https://chatgpt.com/"
+        _conversionState.value = ConversionState.NeedsInteractiveVerification(
+            url = shareUrl,
+            autoExtract = true,
+        )
     }
 
-    fun onBrowserBridgeExtracted(jsonPayload: String) {
-        val currentUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value) ?: _urlInput.value.trim()
+    fun openChatGptLoginBrowser() {
+        val targetUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value)
+            ?: "https://chatgpt.com/"
+        _conversionState.value = ConversionState.NeedsInteractiveVerification(
+            url = targetUrl,
+            autoExtract = false,
+        )
+    }
+
+    fun onBrowserBridgeExtracted(jsonPayload: String, resolvedUrl: String? = null) {
+        val currentUrl = resolvedUrl?.takeIf { it.isNotBlank() }
+            ?: ChatGptShareParser.extractValidShareUrl(_urlInput.value)
+            ?: _urlInput.value.trim()
+        if (resolvedUrl != null && resolvedUrl.contains("chatgpt.com")) {
+            _urlInput.value = resolvedUrl
+        }
         viewModelScope.launch {
             _conversionState.value = ConversionState.ExtractingMessages
             val transcript = ChatGptShareParser.parseBridgeJson(jsonPayload, currentUrl)
             if (transcript == null || transcript.turns.isEmpty()) {
                 _conversionState.value = ConversionState.Error(
-                    message = "Could not extract messages from this page. Ensure the shared conversation is visible and try again.",
+                    message = "Could not extract messages from this page. Ensure the conversation is open and try again.",
                     canRetryWithBrowser = true,
                 )
             } else {

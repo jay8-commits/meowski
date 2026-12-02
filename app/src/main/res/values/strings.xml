@@ -6,14 +6,15 @@
 
     <string name="convert_hero_title">Turn any ChatGPT share link into an offline PDF.</string>
     <string name="convert_hero_subtitle">Preserves conversation flow, timestamps, code blocks, and embedded images in a crisp reading layout.</string>
-    <string name="url_field_label">ChatGPT share link</string>
-    <string name="url_field_placeholder">https://chatgpt.com/share/…</string>
+    <string name="url_field_label">ChatGPT conversation or share link</string>
+    <string name="url_field_placeholder">https://chatgpt.com/share/… or /c/…</string>
     <string name="action_paste_link">Paste Link</string>
     <string name="action_clear_link">Clear link</string>
     <string name="action_convert_pdf">Convert &amp; Save PDF</string>
     <string name="action_converting">Converting…</string>
-    <string name="url_validation_ready">Valid ChatGPT share link ready</string>
-    <string name="url_validation_error">Enter a valid chatgpt.com/share/… or chat.openai.com/share/… link.</string>
+    <string name="action_open_chatgpt_login">Sign in / Open ChatGPT</string>
+    <string name="url_validation_ready">Valid ChatGPT link ready</string>
+    <string name="url_validation_error">Enter a valid chatgpt.com/share/… or chatgpt.com/c/… link.</string>
 
     <string name="section_print_options">Editorial PDF Options</string>
     <string name="option_include_timestamps">Timestamps</string>
@@ -35,9 +36,9 @@
     <string name="action_share_pdf">Share PDF</string>
     <string name="action_save_copy">Save to Downloads</string>
 
-    <string name="verification_title">Complete Page Check</string>
-    <string name="verification_subtitle">ChatGPT asked for browser verification. Once the shared conversation loads below, ThreadPress will extract it automatically.</string>
-    <string name="verification_extract_now">Extract Now</string>
+    <string name="verification_title">ChatGPT Page &amp; Login</string>
+    <string name="verification_subtitle">Sign in or wait for the conversation to load, then ThreadPress will extract it.</string>
+    <string name="verification_extract_now">Extract Chat to PDF</string>
     <string name="verification_cancel">Cancel</string>
 
     <string name="how_to_title">How to get your link</string>

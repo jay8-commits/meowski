@@ -60,7 +60,10 @@ data class ConversationTranscript(
 sealed interface ConversionState {
     data object Idle : ConversionState
     data object FetchingPage : ConversionState
-    data class NeedsInteractiveVerification(val url: String) : ConversionState
+    data class NeedsInteractiveVerification(
+        val url: String,
+        val autoExtract: Boolean = true,
+    ) : ConversionState
     data object ExtractingMessages : ConversionState
     data class DownloadingImages(val completed: Int, val total: Int) : ConversionState
     data class RenderingPdf(val currentPage: Int) : ConversionState
