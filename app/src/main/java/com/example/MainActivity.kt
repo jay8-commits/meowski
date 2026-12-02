@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,12 +21,15 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,6 +56,7 @@ import com.example.ui.screens.ConvertScreen
 import com.example.ui.screens.DownloaderScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PdfReaderScreen
+import com.example.ui.theme.EditorialBackdrop
 import com.example.ui.theme.ThreadPressTheme
 import com.example.ui.viewmodel.ConvertViewModel
 import com.example.ui.viewmodel.DownloaderViewModel
@@ -181,122 +186,146 @@ fun ThreadPressApp(
         currentRoute == ROUTE_MEDIA ||
         currentRoute == ROUTE_LIBRARY
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+    EditorialBackdrop {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 600.dp
 
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (showTopLevelNav && !useNavRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        navController.navigate(dest.route) {
-                                            popUpTo(ROUTE_CONVERT) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes),
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag(dest.testTag),
+            Scaffold(
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (showTopLevelNav && !useNavRail) {
+                        Column {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
                             )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                tonalElevation = 0.dp,
+                            ) {
+                                destinations.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = {
+                                            if (!selected) {
+                                                navController.navigate(dest.route) {
+                                                    popUpTo(ROUTE_CONVERT) { saveState = true }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            }
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes),
+                                            )
+                                        },
+                                        label = { Text(stringResource(dest.labelRes)) },
+                                        modifier = Modifier.testTag(dest.testTag),
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-            },
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                if (showTopLevelNav && useNavRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxHeight(),
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        navController.navigate(dest.route) {
-                                            popUpTo(ROUTE_CONVERT) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes),
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag(dest.testTag),
-                            )
-                        }
-                    }
-                }
-
-                NavHost(
-                    navController = navController,
-                    startDestination = ROUTE_CONVERT,
-                    modifier = Modifier.weight(1f),
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
                 ) {
-                    composable(ROUTE_CONVERT) {
-                        ConvertScreen(
-                            viewModel = convertViewModel,
-                            snackbarHostState = snackbarHostState,
-                            onOpenReader = { pdfId ->
-                                navController.navigate("reader/$pdfId")
-                            },
-                        )
+                    if (showTopLevelNav && useNavRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            modifier = Modifier.fillMaxHeight(),
+                        ) {
+                            destinations.forEach { dest ->
+                                val selected = currentRoute == dest.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (!selected) {
+                                            navController.navigate(dest.route) {
+                                                popUpTo(ROUTE_CONVERT) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        }
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes),
+                                        )
+                                    },
+                                    label = { Text(stringResource(dest.labelRes)) },
+                                    modifier = Modifier.testTag(dest.testTag),
+                                )
+                            }
+                        }
                     }
 
-                    composable(ROUTE_MEDIA) {
-                        DownloaderScreen(
-                            viewModel = downloaderViewModel,
-                            snackbarHostState = snackbarHostState,
-                        )
-                    }
+                    NavHost(
+                        navController = navController,
+                        startDestination = ROUTE_CONVERT,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        composable(ROUTE_CONVERT) {
+                            ConvertScreen(
+                                viewModel = convertViewModel,
+                                snackbarHostState = snackbarHostState,
+                                onOpenReader = { pdfId ->
+                                    navController.navigate("reader/$pdfId")
+                                },
+                            )
+                        }
 
-                    composable(ROUTE_LIBRARY) {
-                        LibraryScreen(
-                            viewModel = libraryViewModel,
-                            snackbarHostState = snackbarHostState,
-                            onOpenReader = { pdfId ->
-                                navController.navigate("reader/$pdfId")
-                            },
-                        )
-                    }
+                        composable(ROUTE_MEDIA) {
+                            DownloaderScreen(
+                                viewModel = downloaderViewModel,
+                                snackbarHostState = snackbarHostState,
+                            )
+                        }
 
-                    composable(
-                        route = ROUTE_READER,
-                        arguments = listOf(navArgument("pdfId") { type = NavType.LongType }),
-                    ) { entry ->
-                        val pdfId = entry.arguments?.getLong("pdfId") ?: -1L
-                        PdfReaderScreen(
-                            pdfId = pdfId,
-                            viewModel = libraryViewModel,
-                            onBack = { navController.popBackStack() },
-                        )
+                        composable(ROUTE_LIBRARY) {
+                            LibraryScreen(
+                                viewModel = libraryViewModel,
+                                snackbarHostState = snackbarHostState,
+                                onOpenReader = { pdfId ->
+                                    navController.navigate("reader/$pdfId")
+                                },
+                            )
+                        }
+
+                        composable(
+                            route = ROUTE_READER,
+                            arguments = listOf(navArgument("pdfId") { type = NavType.LongType }),
+                        ) { entry ->
+                            val pdfId = entry.arguments?.getLong("pdfId") ?: -1L
+                            PdfReaderScreen(
+                                pdfId = pdfId,
+                                viewModel = libraryViewModel,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
                     }
                 }
             }

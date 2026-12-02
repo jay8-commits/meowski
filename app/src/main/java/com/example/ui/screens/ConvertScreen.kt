@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -50,7 +54,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,11 +69,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -154,7 +163,7 @@ fun ConvertScreen(
         conversionState is ConversionState.RenderingPdf ||
         conversionState is ConversionState.SavingFiles
 
-    androidx.compose.runtime.LaunchedEffect(conversionState) {
+    LaunchedEffect(conversionState) {
         val err = conversionState as? ConversionState.Error
         if (err != null) {
             snackbarHostState.showSnackbar(err.message)
@@ -180,23 +189,39 @@ fun ConvertScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .widthIn(max = 660.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Editorial Masthead & Artwork
+            // Luxury Editorial Header & Framed Banner
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(
-                        shape = MaterialTheme.shapes.extraSmall,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.tagline_editorial),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
+                        Surface(
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.tagline_editorial),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
                     }
 
                     Text(
@@ -205,44 +230,102 @@ fun ConvertScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
 
-                    Text(
-                        text = stringResource(R.string.convert_hero_subtitle),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
                     Card(
                         shape = MaterialTheme.shapes.large,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_editorial_press_1796231882763),
-                            contentDescription = "Editorial paper sheets and archival ink seal",
-                            contentScale = ContentScale.Crop,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(140.dp)
-                                .clip(MaterialTheme.shapes.large),
-                        )
+                                .height(132.dp),
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_editorial_press_1796231882763),
+                                contentDescription = "Editorial paper sheets and archival ink seal",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Black.copy(alpha = 0.08f),
+                                                Color.Black.copy(alpha = 0.68f),
+                                            ),
+                                        )
+                                    ),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = "Paste a link for instant archival typesetting",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = "Timestamps · Code blocks · Embedded & web images",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.84f),
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Link Input Card
+            // Supported AI Providers Rail
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        listOf(
+                            "ChatGPT",
+                            "Claude",
+                            "Gemini",
+                            "Perplexity",
+                            "Grok",
+                            "DeepSeek",
+                            "Poe",
+                            "Copilot",
+                        )
+                    ) { aiName ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Text(
+                                text = aiName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Primary Command Card
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -255,10 +338,11 @@ fun ConvertScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
 
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = ::pasteFromClipboard,
                                 enabled = !isProcessing,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = MaterialTheme.shapes.small,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("paste_link_button"),
@@ -316,6 +400,8 @@ fun ConvertScreen(
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.35f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.25f),
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -358,102 +444,123 @@ fun ConvertScreen(
                             }
                         }
 
-                        // Print Options
-                        Text(
-                            text = stringResource(R.string.section_print_options),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        // Recessed Print Settings Tray
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            FilterChip(
-                                selected = options.includeTimestamps,
-                                onClick = viewModel::toggleIncludeTimestamps,
-                                enabled = !isProcessing,
-                                label = { Text(stringResource(R.string.option_include_timestamps)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Schedule,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("chip_timestamps"),
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.section_print_options),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
 
-                            FilterChip(
-                                selected = options.includeImages,
-                                onClick = viewModel::toggleIncludeImages,
-                                enabled = !isProcessing,
-                                label = { Text(stringResource(R.string.option_embed_images)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Image,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val chipColors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("chip_images"),
-                            )
 
-                            FilterChip(
-                                selected = options.autoSaveToDownloads,
-                                onClick = viewModel::toggleAutoSaveToDownloads,
-                                enabled = !isProcessing,
-                                label = { Text(stringResource(R.string.option_auto_downloads)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Download,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                    FilterChip(
+                                        selected = options.includeTimestamps,
+                                        onClick = viewModel::toggleIncludeTimestamps,
+                                        enabled = !isProcessing,
+                                        colors = chipColors,
+                                        label = { Text(stringResource(R.string.option_include_timestamps)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Schedule,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("chip_timestamps"),
                                     )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("chip_auto_downloads"),
-                            )
 
-                            FilterChip(
-                                selected = options.pageSize == PageSizeFormat.A4,
-                                onClick = { viewModel.setPageSize(PageSizeFormat.A4) },
-                                enabled = !isProcessing,
-                                label = { Text(stringResource(R.string.option_page_a4)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Description,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                    FilterChip(
+                                        selected = options.includeImages,
+                                        onClick = viewModel::toggleIncludeImages,
+                                        enabled = !isProcessing,
+                                        colors = chipColors,
+                                        label = { Text(stringResource(R.string.option_embed_images)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Image,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("chip_images"),
                                     )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("chip_a4"),
-                            )
 
-                            FilterChip(
-                                selected = options.pageSize == PageSizeFormat.LETTER,
-                                onClick = { viewModel.setPageSize(PageSizeFormat.LETTER) },
-                                enabled = !isProcessing,
-                                label = { Text(stringResource(R.string.option_page_letter)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AutoAwesomeMotion,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                    FilterChip(
+                                        selected = options.autoSaveToDownloads,
+                                        onClick = viewModel::toggleAutoSaveToDownloads,
+                                        enabled = !isProcessing,
+                                        colors = chipColors,
+                                        label = { Text(stringResource(R.string.option_auto_downloads)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("chip_auto_downloads"),
                                     )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("chip_letter"),
-                            )
+
+                                    FilterChip(
+                                        selected = options.pageSize == PageSizeFormat.A4,
+                                        onClick = { viewModel.setPageSize(PageSizeFormat.A4) },
+                                        enabled = !isProcessing,
+                                        colors = chipColors,
+                                        label = { Text(stringResource(R.string.option_page_a4)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Description,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("chip_a4"),
+                                    )
+
+                                    FilterChip(
+                                        selected = options.pageSize == PageSizeFormat.LETTER,
+                                        onClick = { viewModel.setPageSize(PageSizeFormat.LETTER) },
+                                        enabled = !isProcessing,
+                                        colors = chipColors,
+                                        label = { Text(stringResource(R.string.option_page_letter)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AutoAwesomeMotion,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("chip_letter"),
+                                    )
+                                }
+                            }
                         }
 
                         Button(
@@ -525,12 +632,12 @@ fun ConvertScreen(
                     Card(
                         shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
@@ -544,10 +651,16 @@ fun ConvertScreen(
                             if (imageProgress != null) {
                                 LinearProgressIndicator(
                                     progress = { imageProgress },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.extraSmall),
                                 )
                             } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.extraSmall),
+                                )
                             }
                         }
                     }
@@ -616,13 +729,14 @@ fun ConvertScreen(
                         Card(
                             shape = MaterialTheme.shapes.large,
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                             ),
                             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                             modifier = Modifier.testTag("success_card"),
                         ) {
                             Column(
-                                modifier = Modifier.padding(18.dp),
+                                modifier = Modifier.padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Row(
@@ -675,6 +789,7 @@ fun ConvertScreen(
                                 ) {
                                     Button(
                                         onClick = { onOpenReader(pdf.id) },
+                                        shape = MaterialTheme.shapes.small,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("open_reader_button"),
@@ -690,6 +805,7 @@ fun ConvertScreen(
 
                                     OutlinedButton(
                                         onClick = { sharePdf(pdf) },
+                                        shape = MaterialTheme.shapes.small,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("share_pdf_button"),
@@ -708,6 +824,7 @@ fun ConvertScreen(
                                             onClick = {
                                                 safSaveLauncher.launch("${pdf.title.take(36)}.pdf")
                                             },
+                                            shape = MaterialTheme.shapes.small,
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
                                                 .testTag("save_copy_saf_button"),
@@ -728,42 +845,14 @@ fun ConvertScreen(
                 }
             }
 
-            // Quick Guide Card
+            // Minimalist Tip Footer
             item {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.how_to_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.how_to_step_1),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = stringResource(R.string.how_to_step_2),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = stringResource(R.string.how_to_step_3),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Tip: Share any conversation link directly from your AI app to ThreadPress for one-tap offline PDF export.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
             }
         }
     }

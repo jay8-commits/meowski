@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -52,6 +55,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,6 +78,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -96,7 +102,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class MediaFilterTab(val label: String) {
-    ALL("All Formats"),
+    ALL("All"),
     VIDEO("MP4 Video"),
     AUDIO("MP3 / Audio"),
     IMAGE("Images"),
@@ -212,60 +218,69 @@ fun DownloaderScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .widthIn(max = 660.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Header
+            // Luxury Header & Scrollable Platform Strip
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(
                         shape = MaterialTheme.shapes.extraSmall,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                     ) {
-                        Text(
-                            text = stringResource(R.string.media_tagline),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.media_tagline),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
                     }
+
                     Text(
                         text = stringResource(R.string.media_hero_title),
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
-                    Text(
-                        text = stringResource(R.string.media_hero_subtitle),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf(
-                            "YouTube MP4/M4A",
-                            "TikTok No-WM",
-                            "Facebook",
-                            "Instagram",
-                            "Pinterest",
-                            "X / Twitter",
-                            "Reddit",
-                            "Threads",
-                            "Vimeo",
-                            "Streamable",
-                        ).forEach { badge ->
+                        items(
+                            listOf(
+                                "YouTube MP4/M4A",
+                                "TikTok No-WM",
+                                "Facebook HD",
+                                "Instagram",
+                                "Pinterest",
+                                "X / Twitter",
+                                "Reddit",
+                                "Threads",
+                                "Vimeo",
+                                "Streamable",
+                            )
+                        ) { badge ->
                             Surface(
                                 shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Text(
                                     text = badge,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 )
                             }
                         }
@@ -273,18 +288,19 @@ fun DownloaderScreen(
                 }
             }
 
-            // URL Input Card
+            // URL Command Card
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -297,10 +313,11 @@ fun DownloaderScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
 
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = ::pasteFromClipboard,
                                 enabled = !isBusy,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = MaterialTheme.shapes.small,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("media_paste_button"),
@@ -361,6 +378,8 @@ fun DownloaderScreen(
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.35f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.25f),
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -380,7 +399,7 @@ fun DownloaderScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Text(
-                                        text = "${detectedPlatform!!.displayName} link detected — no watermark options ready",
+                                        text = "${detectedPlatform!!.displayName} detected — fetching clean formats",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -443,13 +462,13 @@ fun DownloaderScreen(
                     Card(
                         shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             val titleText = when (val s = state) {
                                 is MediaDownloadState.Downloading -> {
@@ -468,9 +487,18 @@ fun DownloaderScreen(
                             )
                             val prog = (state as? MediaDownloadState.Downloading)?.progress
                             if (prog != null) {
-                                LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth())
+                                LinearProgressIndicator(
+                                    progress = { prog },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.extraSmall),
+                                )
                             } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.extraSmall),
+                                )
                             }
                         }
                     }
@@ -516,7 +544,7 @@ fun DownloaderScreen(
                 }
             }
 
-            // Resolved Format Choices Card (MP4 vs MP3/Audio vs Image)
+            // Resolved Format Choices Card
             item {
                 val ready = state as? MediaDownloadState.Ready
                 if (ready != null) {
@@ -540,6 +568,7 @@ fun DownloaderScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                         ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                         modifier = Modifier.testTag("media_options_card"),
                     ) {
                         Column(
@@ -547,42 +576,87 @@ fun DownloaderScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (info.thumbnailUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = info.thumbnailUrl,
-                                    contentDescription = info.title,
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(170.dp)
+                                        .height(176.dp)
                                         .clip(MaterialTheme.shapes.medium),
-                                )
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.extraSmall,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
                                 ) {
-                                    Text(
-                                        text = info.platform.displayName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    AsyncImage(
+                                        model = info.thumbnailUrl,
+                                        contentDescription = info.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.Transparent,
+                                                        Color.Black.copy(alpha = 0.6f),
+                                                    ),
+                                                )
+                                            ),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Surface(
+                                            shape = MaterialTheme.shapes.extraSmall,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                text = info.platform.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                        Surface(
+                                            shape = MaterialTheme.shapes.extraSmall,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                        ) {
+                                            Text(
+                                                text = "NO WATERMARK",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
                                 }
-                                Surface(
-                                    shape = MaterialTheme.shapes.extraSmall,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = "No Watermark",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
+                                    Surface(
+                                        shape = MaterialTheme.shapes.extraSmall,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                    ) {
+                                        Text(
+                                            text = info.platform.displayName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                    Surface(
+                                        shape = MaterialTheme.shapes.extraSmall,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            text = "NO WATERMARK",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
                             }
 
@@ -606,6 +680,10 @@ fun DownloaderScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                val chipColors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
                                 MediaFilterTab.entries.forEach { tab ->
                                     val show = when (tab) {
                                         MediaFilterTab.ALL -> true
@@ -617,6 +695,7 @@ fun DownloaderScreen(
                                         FilterChip(
                                             selected = selectedFilter == tab,
                                             onClick = { selectedFilter = tab },
+                                            colors = chipColors,
                                             label = { Text(tab.label) },
                                             modifier = Modifier.heightIn(min = 48.dp),
                                         )
@@ -645,13 +724,14 @@ fun DownloaderScreen(
                     Card(
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                         ),
                         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                         modifier = Modifier.testTag("media_success_card"),
                     ) {
                         Column(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
@@ -693,6 +773,7 @@ fun DownloaderScreen(
                             ) {
                                 Button(
                                     onClick = { openMediaFile(media) },
+                                    shape = MaterialTheme.shapes.small,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Icon(imageVector = Icons.Outlined.PlayArrow, contentDescription = null)
@@ -701,6 +782,7 @@ fun DownloaderScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { shareMediaFile(media) },
+                                    shape = MaterialTheme.shapes.small,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Icon(imageVector = Icons.Rounded.Share, contentDescription = null)
@@ -712,6 +794,7 @@ fun DownloaderScreen(
                                         onClick = {
                                             safMediaSaveLauncher.launch("${media.title.take(32)}.${media.extension}")
                                         },
+                                        shape = MaterialTheme.shapes.small,
                                         modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
                                         Icon(imageVector = Icons.Outlined.Download, contentDescription = null)
@@ -728,12 +811,24 @@ fun DownloaderScreen(
             // Recent Downloads History
             if (recentMedia.isNotEmpty()) {
                 item {
-                    Text(
-                        text = stringResource(R.string.media_recent_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.media_recent_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "${recentMedia.size} saved",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 items(recentMedia, key = { it.id }) { item ->
@@ -745,19 +840,25 @@ fun DownloaderScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = "${item.platformName} · ${item.extension.uppercase(Locale.US)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                ) {
+                                    Text(
+                                        text = "${item.platformName} · ${item.extension.uppercase(Locale.US)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
                                 Text(
                                     text = formatBytes(item.fileSizeBytes),
                                     style = MaterialTheme.typography.labelSmall,
@@ -777,6 +878,7 @@ fun DownloaderScreen(
                             ) {
                                 FilledTonalButton(
                                     onClick = { openMediaFile(item) },
+                                    shape = MaterialTheme.shapes.small,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Icon(
@@ -789,6 +891,7 @@ fun DownloaderScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { shareMediaFile(item) },
+                                    shape = MaterialTheme.shapes.small,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Icon(
@@ -831,7 +934,7 @@ private fun FormatOptionRow(
     }
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
@@ -839,13 +942,22 @@ private fun FormatOptionRow(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = option.label,
@@ -865,6 +977,7 @@ private fun FormatOptionRow(
             }
             Button(
                 onClick = onDownload,
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("download_option_${option.id}"),
