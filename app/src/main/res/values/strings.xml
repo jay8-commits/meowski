@@ -1,0 +1,65 @@
+<resources>
+    <string name="app_name">ThreadPress</string>
+    <string name="tagline_editorial">Archival Edition · ChatGPT to PDF</string>
+    <string name="nav_convert">Convert</string>
+    <string name="nav_library">Offline Library</string>
+
+    <string name="convert_hero_title">Turn any ChatGPT share link into an offline PDF.</string>
+    <string name="convert_hero_subtitle">Preserves conversation flow, timestamps, code blocks, and embedded images in a crisp reading layout.</string>
+    <string name="url_field_label">ChatGPT share link</string>
+    <string name="url_field_placeholder">https://chatgpt.com/share/…</string>
+    <string name="action_paste_link">Paste Link</string>
+    <string name="action_clear_link">Clear link</string>
+    <string name="action_convert_pdf">Convert &amp; Save PDF</string>
+    <string name="action_converting">Converting…</string>
+    <string name="url_validation_ready">Valid ChatGPT share link ready</string>
+    <string name="url_validation_error">Enter a valid chatgpt.com/share/… or chat.openai.com/share/… link.</string>
+
+    <string name="section_print_options">Editorial PDF Options</string>
+    <string name="option_include_timestamps">Timestamps</string>
+    <string name="option_embed_images">Embed Images</string>
+    <string name="option_auto_downloads">Auto-save to Downloads</string>
+    <string name="option_page_a4">A4</string>
+    <string name="option_page_letter">US Letter</string>
+
+    <string name="stage_fetching">Fetching shared conversation…</string>
+    <string name="stage_extracting">Extracting messages and timestamps…</string>
+    <string name="stage_images">Downloading chat images (%1$d/%2$d)…</string>
+    <string name="stage_rendering">Typesetting editorial PDF (page %1$d)…</string>
+    <string name="stage_saving">Saving to Downloads and offline archive…</string>
+
+    <string name="conversion_complete_title">PDF Ready Offline</string>
+    <string name="conversion_saved_downloads">Saved to Downloads/ThreadPress</string>
+    <string name="conversion_saved_in_app">Saved to Offline Library</string>
+    <string name="action_read_offline">Read Offline</string>
+    <string name="action_share_pdf">Share PDF</string>
+    <string name="action_save_copy">Save to Downloads</string>
+
+    <string name="verification_title">Complete Page Check</string>
+    <string name="verification_subtitle">ChatGPT asked for browser verification. Once the shared conversation loads below, ThreadPress will extract it automatically.</string>
+    <string name="verification_extract_now">Extract Now</string>
+    <string name="verification_cancel">Cancel</string>
+
+    <string name="how_to_title">How to get your link</string>
+    <string name="how_to_step_1">1. Open any conversation in ChatGPT and tap Share.</string>
+    <string name="how_to_step_2">2. Create or copy the public share link, or share it directly to ThreadPress.</string>
+    <string name="how_to_step_3">3. ThreadPress builds the PDF and stores an offline copy automatically.</string>
+
+    <string name="library_title">Offline Library</string>
+    <string name="library_subtitle">All converted transcripts stored locally on this device</string>
+    <string name="library_search_placeholder">Search saved conversations…</string>
+    <string name="library_empty_title">No offline PDFs yet</string>
+    <string name="library_empty_subtitle">Convert a ChatGPT share link on the Convert tab to build your offline reading archive.</string>
+    <string name="library_no_matches_title">No matching PDFs</string>
+    <string name="library_no_matches_subtitle">Try a different search keyword.</string>
+
+    <string name="reader_offline_badge">Offline Ready</string>
+    <string name="reader_page_indicator">Page %1$d of %2$d</string>
+    <string name="reader_error_title">Unable to open PDF</string>
+    <string name="reader_back_desc">Navigate back</string>
+    <string name="action_delete_pdf">Delete PDF</string>
+    <string name="delete_confirm_title">Remove from Offline Library?</string>
+    <string name="delete_confirm_message">This removes the local offline copy of \"%1$s\" from ThreadPress. Any copy already exported to Downloads remains untouched.</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+</resources>

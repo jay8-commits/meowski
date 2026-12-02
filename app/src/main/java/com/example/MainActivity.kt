@@ -1,0 +1,247 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.ui.screens.ConvertScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.PdfReaderScreen
+import com.example.ui.theme.ThreadPressTheme
+import com.example.ui.viewmodel.ConvertViewModel
+import com.example.ui.viewmodel.LibraryViewModel
+import com.example.ui.viewmodel.ThreadPressViewModelFactory
+
+const val ROUTE_CONVERT = "convert"
+const val ROUTE_LIBRARY = "library"
+const val ROUTE_READER = "reader/{pdfId}"
+
+private data class TopDestination(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String,
+)
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModelFactory by lazy { ThreadPressViewModelFactory(application) }
+    private val convertViewModel: ConvertViewModel by viewModels { viewModelFactory }
+    private val libraryViewModel: LibraryViewModel by viewModels { viewModelFactory }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIncomingIntent(intent)
+
+        setContent {
+            ThreadPressTheme {
+                ThreadPressApp(
+                    convertViewModel = convertViewModel,
+                    libraryViewModel = libraryViewModel,
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!sharedText.isNullOrBlank()) {
+                convertViewModel.applySharedText(sharedText)
+            }
+        }
+    }
+}
+
+@Composable
+fun ThreadPressApp(
+    convertViewModel: ConvertViewModel,
+    libraryViewModel: LibraryViewModel,
+) {
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    val destinations = remember {
+        listOf(
+            TopDestination(
+                route = ROUTE_CONVERT,
+                labelRes = R.string.nav_convert,
+                selectedIcon = Icons.Rounded.PictureAsPdf,
+                unselectedIcon = Icons.Outlined.PictureAsPdf,
+                testTag = "nav_tab_convert",
+            ),
+            TopDestination(
+                route = ROUTE_LIBRARY,
+                labelRes = R.string.nav_library,
+                selectedIcon = Icons.Rounded.FolderCopy,
+                unselectedIcon = Icons.Outlined.FolderCopy,
+                testTag = "nav_tab_library",
+            ),
+        )
+    }
+
+    val showTopLevelNav = currentRoute == ROUTE_CONVERT || currentRoute == ROUTE_LIBRARY
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (showTopLevelNav && !useNavRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        destinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        navController.navigate(dest.route) {
+                                            popUpTo(ROUTE_CONVERT) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes),
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag(dest.testTag),
+                            )
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                if (showTopLevelNav && useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxHeight(),
+                    ) {
+                        destinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        navController.navigate(dest.route) {
+                                            popUpTo(ROUTE_CONVERT) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes),
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag(dest.testTag),
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = ROUTE_CONVERT,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    composable(ROUTE_CONVERT) {
+                        ConvertScreen(
+                            viewModel = convertViewModel,
+                            snackbarHostState = snackbarHostState,
+                            onOpenReader = { pdfId ->
+                                navController.navigate("reader/$pdfId")
+                            },
+                        )
+                    }
+
+                    composable(ROUTE_LIBRARY) {
+                        LibraryScreen(
+                            viewModel = libraryViewModel,
+                            snackbarHostState = snackbarHostState,
+                            onOpenReader = { pdfId ->
+                                navController.navigate("reader/$pdfId")
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = ROUTE_READER,
+                        arguments = listOf(navArgument("pdfId") { type = NavType.LongType }),
+                    ) { entry ->
+                        val pdfId = entry.arguments?.getLong("pdfId") ?: -1L
+                        PdfReaderScreen(
+                            pdfId = pdfId,
+                            viewModel = libraryViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
