@@ -18,7 +18,49 @@ class ExampleUnitTest {
         val extracted = ChatGptShareParser.extractValidShareUrl(shared)
         assertEquals("https://chatgpt.com/share/6741f9ab-1234-8000-abcd-ef0123456789", extracted)
 
+        val withQuery = "https://chatgpt.com/share/6b104c09-d8a8-83ec-b06e-4d4317f54002?ogimg=plain"
+        assertEquals(withQuery, ChatGptShareParser.extractValidShareUrl(withQuery))
+
         assertNull(ChatGptShareParser.extractValidShareUrl("https://google.com/search?q=hello"))
+    }
+
+    @Test
+    fun `parseBridgeJson resolves relative image paths and detects error payload`() {
+        val errorJson = """{"error":"ChatGPT reported this shared link is unavailable or deleted."}"""
+        assertEquals(
+            "ChatGPT reported this shared link is unavailable or deleted.",
+            ChatGptShareParser.extractBridgeError(errorJson),
+        )
+        assertNull(ChatGptShareParser.parseBridgeJson(errorJson, "https://chatgpt.com/share/test"))
+
+        val bridgeJson = """
+            {
+              "title": "ChatGPT - Image Thread",
+              "snapshotLabel": "Dec 2, 2026",
+              "turns": [
+                {
+                  "role": "user",
+                  "text": "Draw a diagram",
+                  "timestampText": "2026-12-02T09:15:00Z",
+                  "images": []
+                },
+                {
+                  "role": "assistant",
+                  "text": "Here is the diagram.",
+                  "timestampText": "",
+                  "images": [{ "url": "/backend-api/estuary/content?id=123", "alt": "Diagram" }]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = ChatGptShareParser.parseBridgeJson(bridgeJson, "https://chatgpt.com/share/test?ogimg=plain")
+        assertNotNull(parsed)
+        assertEquals("Image Thread", parsed!!.title)
+        assertEquals(2, parsed.turns.size)
+        assertEquals(
+            "https://chatgpt.com/backend-api/estuary/content?id=123",
+            parsed.turns[1].images[0].sourceUrl,
+        )
     }
 
     @Test

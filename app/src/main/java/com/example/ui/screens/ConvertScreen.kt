@@ -157,6 +157,7 @@ fun ConvertScreen(
         WebVerificationSheet(
             url = verifyUrl,
             onExtractedJson = { json -> viewModel.onBrowserBridgeExtracted(json) },
+            onError = { msg -> viewModel.onBrowserVerificationFailed(msg) },
             onDismiss = { viewModel.cancelInteractiveVerification() },
         )
     }

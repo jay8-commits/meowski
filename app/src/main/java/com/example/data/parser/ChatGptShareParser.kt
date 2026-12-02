@@ -97,6 +97,10 @@ object ChatGptShareParser {
     fun parseBridgeJson(jsonString: String, sourceUrl: String): ConversationTranscript? {
         val root = parseJsonObject(jsonString) ?: return null
 
+        if (root.has("error")) {
+            return null
+        }
+
         if (root.has("mapping") || root.has("linear_conversation")) {
             return parseConversationDataObject(root, sourceUrl, root.str("title"))
         }
@@ -128,7 +132,7 @@ object ChatGptShareParser {
             for (imgVal in imgsArr) {
                 when (imgVal) {
                     is JsonVal.Obj -> {
-                        val url = imgVal.str("url").orEmpty().trim()
+                        val url = resolveImageUrl(imgVal.str("url").orEmpty().trim(), sourceUrl)
                         if (url.isNotEmpty()) {
                             images.add(
                                 ImageAttachment(
@@ -139,7 +143,7 @@ object ChatGptShareParser {
                         }
                     }
                     is JsonVal.Str -> {
-                        val url = imgVal.value.trim()
+                        val url = resolveImageUrl(imgVal.value.trim(), sourceUrl)
                         if (url.isNotEmpty()) {
                             images.add(ImageAttachment(sourceUrl = url))
                         }
@@ -439,6 +443,24 @@ object ChatGptShareParser {
         return formatter.format(Date(millis))
     }
 
+    fun extractBridgeError(jsonString: String): String? {
+        val root = parseJsonObject(jsonString) ?: return null
+        return root.str("error")?.trim()?.ifBlank { null }
+    }
+
+    private fun resolveImageUrl(rawUrl: String, pageUrl: String): String {
+        if (rawUrl.isBlank()) return ""
+        if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://") || rawUrl.startsWith("data:image/")) {
+            return rawUrl
+        }
+        if (rawUrl.startsWith("//")) return "https:$rawUrl"
+        if (rawUrl.startsWith("/")) {
+            val host = if (pageUrl.contains("chat.openai.com")) "https://chat.openai.com" else "https://chatgpt.com"
+            return "$host$rawUrl"
+        }
+        return rawUrl
+    }
+
     const val DOM_EXTRACTION_JS: String = """
         (function() {
           try {
@@ -501,42 +523,84 @@ object ChatGptShareParser {
               return walk(clone).replace(/\n{3,}/g, '\n\n').trim();
             }
 
-            var messageNodes = document.querySelectorAll('[data-message-author-role]');
-            if (!messageNodes || messageNodes.length === 0) return '';
-
-            var turns = [];
-            messageNodes.forEach(function(node) {
-              var role = node.getAttribute('data-message-author-role') || '';
-              if (role !== 'user' && role !== 'assistant') return;
-              var turnWrapper = node.closest('article') || node.parentElement || node;
-              var timeEl = turnWrapper.querySelector('time');
-              var timestampText = timeEl ? (timeEl.getAttribute('datetime') || timeEl.innerText || '').trim() : '';
+            function collectImages(container) {
               var images = [];
-              turnWrapper.querySelectorAll('img').forEach(function(img) {
-                var src = img.currentSrc || img.getAttribute('src') || '';
+              var seen = {};
+              container.querySelectorAll('img').forEach(function(img) {
+                var src = img.currentSrc || img.src || img.getAttribute('src') || '';
                 var w = img.naturalWidth || img.width || 0;
                 var h = img.naturalHeight || img.height || 0;
                 var isTinyIcon = (w > 0 && w <= 32) && (h > 0 && h <= 32);
-                if (src && src.indexOf('data:image/svg') !== 0 && !isTinyIcon) {
+                if (src && !seen[src] && src.indexOf('data:image/svg') !== 0 && !isTinyIcon) {
                   var alt = (img.getAttribute('alt') || '').trim();
                   if (alt.toLowerCase().indexOf('avatar') === -1 && src.indexOf('gravatar') === -1) {
+                    seen[src] = true;
                     images.push({ url: src, alt: alt });
                   }
                 }
               });
-              var contentNode = node.querySelector('.markdown, .whitespace-pre-wrap') || node;
-              var text = htmlToMarkdown(contentNode);
-              if (text || images.length > 0) {
-                turns.push({
-                  role: role,
-                  text: text,
-                  timestampText: timestampText,
-                  images: images
-                });
-              }
-            });
+              return images;
+            }
 
-            if (turns.length === 0) return '';
+            var turns = [];
+            var messageNodes = document.querySelectorAll('[data-message-author-role]');
+            if (messageNodes && messageNodes.length > 0) {
+              messageNodes.forEach(function(node) {
+                var role = node.getAttribute('data-message-author-role') || '';
+                if (role !== 'user' && role !== 'assistant') return;
+                var turnWrapper = node.closest('article') || node.parentElement || node;
+                var timeEl = turnWrapper.querySelector('time');
+                var timestampText = timeEl ? (timeEl.getAttribute('datetime') || timeEl.innerText || '').trim() : '';
+                var images = collectImages(turnWrapper);
+                var text = htmlToMarkdown(node);
+                if (text || images.length > 0) {
+                  turns.push({
+                    role: role,
+                    text: text,
+                    timestampText: timestampText,
+                    images: images
+                  });
+                }
+              });
+            }
+
+            if (turns.length === 0) {
+              var articles = document.querySelectorAll('article[data-testid^="conversation-turn-"], [data-turn]');
+              articles.forEach(function(article) {
+                var role = article.getAttribute('data-turn') || '';
+                if (!role) {
+                  var srHeader = article.querySelector('h5, h6');
+                  var srText = srHeader ? (srHeader.textContent || '').toLowerCase() : '';
+                  if (srText.indexOf('you said') !== -1) role = 'user';
+                  else if (srText.indexOf('chatgpt said') !== -1) role = 'assistant';
+                }
+                if (role !== 'user' && role !== 'assistant') return;
+                var timeEl = article.querySelector('time');
+                var timestampText = timeEl ? (timeEl.getAttribute('datetime') || timeEl.innerText || '').trim() : '';
+                var images = collectImages(article);
+                var text = htmlToMarkdown(article);
+                if (text || images.length > 0) {
+                  turns.push({
+                    role: role,
+                    text: text,
+                    timestampText: timestampText,
+                    images: images
+                  });
+                }
+              });
+            }
+
+            if (turns.length === 0) {
+              var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').toLowerCase();
+              if (bodyText.indexOf('unable to load conversation') !== -1 ||
+                  bodyText.indexOf('conversation not found') !== -1 ||
+                  bodyText.indexOf('this shared link has been deleted') !== -1 ||
+                  bodyText.indexOf('not found') !== -1 && bodyText.length < 400) {
+                return JSON.stringify({ error: 'ChatGPT reported this shared link is unavailable or deleted.' });
+              }
+              return '';
+            }
+
             var h1 = document.querySelector('h1');
             var pageTitle = (h1 && h1.innerText ? h1.innerText : document.title || '').trim();
             var timeHeader = document.querySelector('header time, main time');

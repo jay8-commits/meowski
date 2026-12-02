@@ -143,6 +143,13 @@ class ConvertViewModel(
         _conversionState.value = ConversionState.Idle
     }
 
+    fun onBrowserVerificationFailed(message: String) {
+        _conversionState.value = ConversionState.Error(
+            message = message,
+            canRetryWithBrowser = true,
+        )
+    }
+
     fun resetState() {
         _conversionState.value = ConversionState.Idle
     }
