@@ -55,7 +55,7 @@ class ChatGptFetcher(private val context: Context) {
                 if (!response.isSuccessful) {
                     if (response.code == 404) {
                         return@withContext FetchOutcome.Error(
-                            "This ChatGPT share link could not be found (404). Make sure the shared link is still active."
+                            "This shared conversation link could not be found (404). Make sure the link is still active."
                         )
                     }
                     return@withContext FetchOutcome.NeedsBrowserVerification(url)
@@ -72,7 +72,7 @@ class ChatGptFetcher(private val context: Context) {
         } catch (e: Exception) {
             FetchOutcome.Error(
                 e.message?.let { "Network error: $it" }
-                    ?: "Could not reach ChatGPT. Check your internet connection and try again."
+                    ?: "Could not reach the shared page. Check your internet connection and try again."
             )
         }
     }
@@ -87,6 +87,12 @@ class ChatGptFetcher(private val context: Context) {
         val imageCacheDir = File(context.cacheDir, "chat_images").apply {
             if (!exists()) mkdirs()
         }
+        val pageReferer = runCatching {
+            val uri = java.net.URI(transcript.sourceUrl)
+            if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) {
+                "${uri.scheme}://${uri.host}/"
+            } else null
+        }.getOrNull()
 
         var completed = 0
         val updatedTurns = transcript.turns.map { turn ->
@@ -94,6 +100,7 @@ class ChatGptFetcher(private val context: Context) {
             val downloaded = turn.images.mapIndexed { idx, attachment ->
                 val savedPath = downloadSingleImage(
                     url = attachment.sourceUrl,
+                    referer = pageReferer,
                     targetFile = File(imageCacheDir, "turn_${turn.index}_img_${idx}_${System.currentTimeMillis()}.bin"),
                 )
                 completed++
@@ -112,7 +119,7 @@ class ChatGptFetcher(private val context: Context) {
         }
     }
 
-    private fun downloadSingleImage(url: String, targetFile: File): String? {
+    private fun downloadSingleImage(url: String, referer: String?, targetFile: File): String? {
         return runCatching {
             if (url.startsWith("data:image/")) {
                 val base64Part = url.substringAfter("base64,", "")
@@ -125,33 +132,49 @@ class ChatGptFetcher(private val context: Context) {
                 }
             }
 
-            val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .header("Referer", "https://chatgpt.com/")
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-                )
-            if (!cookieHeader.isNullOrBlank()) {
-                reqBuilder.header("Cookie", cookieHeader)
+            if (executeImageRequest(url, referer, targetFile)) {
+                return targetFile.absolutePath
             }
-
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body ?: return null
-                targetFile.outputStream().use { out ->
-                    body.byteStream().use { input ->
-                        input.copyTo(out)
-                    }
-                }
-                if (isValidBitmapFile(targetFile)) targetFile.absolutePath else {
-                    targetFile.delete()
-                    null
-                }
+            // Retry without Referer in case third-party web host blocks cross-site referers
+            if (!referer.isNullOrBlank() && executeImageRequest(url, null, targetFile)) {
+                return targetFile.absolutePath
             }
+            null
         }.getOrNull()
+    }
+
+    private fun executeImageRequest(url: String, referer: String?, targetFile: File): Boolean {
+        val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            )
+        if (!referer.isNullOrBlank()) {
+            reqBuilder.header("Referer", referer)
+        }
+        if (!cookieHeader.isNullOrBlank()) {
+            reqBuilder.header("Cookie", cookieHeader)
+        }
+
+        client.newCall(reqBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) return false
+            val body = response.body ?: return false
+            targetFile.outputStream().use { out ->
+                body.byteStream().use { input ->
+                    input.copyTo(out)
+                }
+            }
+            return if (isValidBitmapFile(targetFile)) {
+                true
+            } else {
+                targetFile.delete()
+                false
+            }
+        }
     }
 
     private fun isValidBitmapFile(file: File): Boolean {

@@ -1,0 +1,893 @@
+package com.example.ui.screens
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.local.DownloadedMediaEntity
+import com.example.domain.model.MediaDownloadState
+import com.example.domain.model.MediaFormatType
+import com.example.domain.model.MediaQualityOption
+import com.example.ui.components.MediaWebExtractorDialog
+import com.example.ui.viewmodel.DownloaderViewModel
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+private enum class MediaFilterTab(val label: String) {
+    ALL("All Formats"),
+    VIDEO("MP4 Video"),
+    AUDIO("MP3 / Audio"),
+    IMAGE("Images"),
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DownloaderScreen(
+    viewModel: DownloaderViewModel,
+    snackbarHostState: SnackbarHostState,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+
+    val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
+    val validUrl by viewModel.validMediaUrl.collectAsStateWithLifecycle()
+    val detectedPlatform by viewModel.detectedPlatform.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val recentMedia by viewModel.recentMedia.collectAsStateWithLifecycle()
+
+    var selectedFilter by remember { mutableStateOf(MediaFilterTab.ALL) }
+
+    val pendingSafMedia = (state as? MediaDownloadState.Success)?.media
+    val safMediaSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        if (uri != null && pendingSafMedia != null) {
+            viewModel.exportToCustomUri(pendingSafMedia, uri) { ok ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (ok) "Media file saved to selected folder." else "Could not write file."
+                    )
+                }
+            }
+        }
+    }
+
+    fun pasteFromClipboard() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+        if (clipText.isNullOrBlank()) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Clipboard is empty. Copy a video or reel link first.")
+            }
+        } else {
+            focusManager.clearFocus()
+            selectedFilter = MediaFilterTab.ALL
+            viewModel.pasteAndResolve(clipText)
+        }
+    }
+
+    fun openMediaFile(entity: DownloadedMediaEntity) {
+        val uri = viewModel.getShareUri(entity)
+        if (uri == null) {
+            scope.launch { snackbarHostState.showSnackbar("Downloaded file is unavailable.") }
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, entity.mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Open with"))
+        }.onFailure {
+            scope.launch { snackbarHostState.showSnackbar("No app installed to open ${entity.extension.uppercase()} files.") }
+        }
+    }
+
+    fun shareMediaFile(entity: DownloadedMediaEntity) {
+        val uri = viewModel.getShareUri(entity)
+        if (uri == null) {
+            scope.launch { snackbarHostState.showSnackbar("Downloaded file is unavailable.") }
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = entity.mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, entity.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share ${entity.extension.uppercase()}"))
+    }
+
+    val isBusy = state is MediaDownloadState.Resolving ||
+        state is MediaDownloadState.Downloading ||
+        state is MediaDownloadState.Muxing ||
+        state is MediaDownloadState.Saving
+
+    LaunchedEffect(state) {
+        val err = state as? MediaDownloadState.Error
+        if (err != null) {
+            snackbarHostState.showSnackbar(err.message)
+        }
+    }
+
+    val webState = state as? MediaDownloadState.NeedsWebExtraction
+    if (webState != null) {
+        MediaWebExtractorDialog(
+            url = webState.url,
+            platform = webState.platform,
+            onExtracted = { json, resolved -> viewModel.onBridgeMediaExtracted(json, resolved) },
+            onError = { msg -> viewModel.onBridgeMediaError(msg) },
+            onDismiss = { viewModel.cancelWebExtractor() },
+        )
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Header
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.media_tagline),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.media_hero_title),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = stringResource(R.string.media_hero_subtitle),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            "YouTube MP4/M4A",
+                            "TikTok No-WM",
+                            "Facebook",
+                            "Instagram",
+                            "Pinterest",
+                            "X / Twitter",
+                            "Reddit",
+                            "Threads",
+                            "Vimeo",
+                            "Streamable",
+                        ).forEach { badge ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // URL Input Card
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.media_url_label),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+
+                            OutlinedButton(
+                                onClick = ::pasteFromClipboard,
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("media_paste_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.media_action_paste),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = urlInput,
+                            onValueChange = {
+                                selectedFilter = MediaFilterTab.ALL
+                                viewModel.updateUrlInput(it)
+                            },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.media_url_placeholder),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.labelMedium,
+                            singleLine = true,
+                            enabled = !isBusy,
+                            isError = urlInput.isNotBlank() && validUrl == null,
+                            trailingIcon = {
+                                if (urlInput.isNotEmpty() && !isBusy) {
+                                    IconButton(
+                                        onClick = viewModel::clearUrl,
+                                        modifier = Modifier.testTag("media_clear_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Clear,
+                                            contentDescription = stringResource(R.string.action_clear_link),
+                                        )
+                                    }
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    focusManager.clearFocus()
+                                    if (validUrl != null) viewModel.resolveMedia()
+                                },
+                            ),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("media_url_input"),
+                        )
+
+                        AnimatedVisibility(visible = urlInput.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (validUrl != null && detectedPlatform != null) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Verified,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "${detectedPlatform!!.displayName} link detected — no watermark options ready",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.media_url_error),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                focusManager.clearFocus()
+                                selectedFilter = MediaFilterTab.ALL
+                                viewModel.resolveMedia()
+                            },
+                            enabled = !isBusy && validUrl != null,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("media_fetch_button"),
+                        ) {
+                            if (state is MediaDownloadState.Resolving) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.5.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("Finding MP4 / Audio formats…")
+                            } else {
+                                Icon(imageVector = Icons.Rounded.HighQuality, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Fetch Download Options")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active Download / Muxing Progress
+            item {
+                AnimatedVisibility(
+                    visible = state is MediaDownloadState.Downloading ||
+                        state is MediaDownloadState.Muxing ||
+                        state is MediaDownloadState.Saving,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val titleText = when (val s = state) {
+                                is MediaDownloadState.Downloading -> {
+                                    val dl = formatBytes(s.downloadedBytes)
+                                    val tot = if (s.totalBytes > 0L) " / ${formatBytes(s.totalBytes)}" else ""
+                                    "Downloading ${s.optionLabel} ($dl$tot)"
+                                }
+                                is MediaDownloadState.Muxing -> "Combining HD video & audio (${s.optionLabel})…"
+                                is MediaDownloadState.Saving -> "Saving to Gallery & offline archive…"
+                                else -> ""
+                            }
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            val prog = (state as? MediaDownloadState.Downloading)?.progress
+                            if (prog != null) {
+                                LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Error Card
+            item {
+                val errState = state as? MediaDownloadState.Error
+                if (errState != null) {
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                                Text(
+                                    text = errState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                            if (errState.canRetryWithBrowser && validUrl != null) {
+                                TextButton(onClick = viewModel::openWebExtractor) {
+                                    Text("Open in Built-in Video Detector")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Resolved Format Choices Card (MP4 vs MP3/Audio vs Image)
+            item {
+                val ready = state as? MediaDownloadState.Ready
+                if (ready != null) {
+                    val info = ready.info
+                    val hasVideo = info.options.any { it.formatType == MediaFormatType.MP4_VIDEO }
+                    val hasAudio = info.options.any { it.formatType == MediaFormatType.AUDIO }
+                    val hasImage = info.options.any { it.formatType == MediaFormatType.IMAGE }
+
+                    val filteredOptions = info.options.filter { opt ->
+                        when (selectedFilter) {
+                            MediaFilterTab.ALL -> true
+                            MediaFilterTab.VIDEO -> opt.formatType == MediaFormatType.MP4_VIDEO
+                            MediaFilterTab.AUDIO -> opt.formatType == MediaFormatType.AUDIO
+                            MediaFilterTab.IMAGE -> opt.formatType == MediaFormatType.IMAGE
+                        }
+                    }
+
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        ),
+                        modifier = Modifier.testTag("media_options_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (info.thumbnailUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = info.thumbnailUrl,
+                                    contentDescription = info.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(170.dp)
+                                        .clip(MaterialTheme.shapes.medium),
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Text(
+                                        text = info.platform.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = "No Watermark",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = info.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+
+                            if (info.author.isNotBlank()) {
+                                Text(
+                                    text = info.author,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MediaFilterTab.entries.forEach { tab ->
+                                    val show = when (tab) {
+                                        MediaFilterTab.ALL -> true
+                                        MediaFilterTab.VIDEO -> hasVideo
+                                        MediaFilterTab.AUDIO -> hasAudio
+                                        MediaFilterTab.IMAGE -> hasImage
+                                    }
+                                    if (show) {
+                                        FilterChip(
+                                            selected = selectedFilter == tab,
+                                            onClick = { selectedFilter = tab },
+                                            label = { Text(tab.label) },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            filteredOptions.forEach { option ->
+                                FormatOptionRow(
+                                    option = option,
+                                    onDownload = { viewModel.downloadOption(info, option) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Success Card
+            item {
+                val success = state as? MediaDownloadState.Success
+                if (success != null) {
+                    val media = success.media
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.testTag("media_success_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "Saved Clean (${media.platformName})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = media.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = buildString {
+                                    append("${media.formatLabel} · ${formatBytes(media.fileSizeBytes)}")
+                                    if (success.savedToPublicGallery) {
+                                        append(" · Saved to device Gallery / Music")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    onClick = { openMediaFile(media) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(imageVector = Icons.Outlined.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Play / Open")
+                                }
+                                OutlinedButton(
+                                    onClick = { shareMediaFile(media) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(imageVector = Icons.Rounded.Share, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Share")
+                                }
+                                if (success.needsManualSavePrompt) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            safMediaSaveLauncher.launch("${media.title.take(32)}.${media.extension}")
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Icon(imageVector = Icons.Outlined.Download, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Save Copy")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recent Downloads History
+            if (recentMedia.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.media_recent_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+
+                items(recentMedia, key = { it.id }) { item ->
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${item.platformName} · ${item.extension.uppercase(Locale.US)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = formatBytes(item.fileSizeBytes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { openMediaFile(item) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Play")
+                                }
+                                OutlinedButton(
+                                    onClick = { shareMediaFile(item) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Share")
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = { viewModel.deleteMedia(item) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Delete downloaded media",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormatOptionRow(
+    option: MediaQualityOption,
+    onDownload: () -> Unit,
+) {
+    val icon = when (option.formatType) {
+        MediaFormatType.MP4_VIDEO -> Icons.Outlined.VideoFile
+        MediaFormatType.AUDIO -> Icons.Outlined.AudioFile
+        MediaFormatType.IMAGE -> Icons.Outlined.Image
+    }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = option.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                val sizeLabel = if (option.sizeBytes > 0L) {
+                    "${option.extension.uppercase(Locale.US)} · ${formatBytes(option.sizeBytes)}"
+                } else {
+                    option.extension.uppercase(Locale.US)
+                }
+                Text(
+                    text = if (option.noWatermark) "$sizeLabel · No Watermark" else sizeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = onDownload,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("download_option_${option.id}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Save")
+            }
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    return when {
+        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+        kb >= 1.0 -> String.format(Locale.US, "%.0f KB", kb)
+        else -> "$bytes B"
+    }
+}

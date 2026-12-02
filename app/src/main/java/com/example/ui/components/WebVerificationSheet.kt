@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -69,7 +68,6 @@ private class ThreadPressJsBridge(
 @Composable
 fun WebVerificationSheet(
     url: String,
-    autoExtract: Boolean,
     onExtractedJson: (json: String, resolvedUrl: String?) -> Unit,
     onError: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -77,20 +75,13 @@ fun WebVerificationSheet(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var currentUrl by remember { mutableStateOf(url) }
     var loadProgress by remember { mutableIntStateOf(0) }
+    var pageFinished by remember { mutableStateOf(false) }
     var hasDispatchedExtraction by remember { mutableStateOf(false) }
     var lastTriggerWasManual by remember { mutableStateOf(false) }
     var statusText by remember {
-        mutableStateOf(
-            if (autoExtract) "Loading ChatGPT conversation…" else "Sign in, open any chat, then tap Extract Chat to PDF."
-        )
+        mutableStateOf("Loading shared conversation…")
     }
 
-    val isAuthPage = currentUrl.contains("auth.openai.com", ignoreCase = true) ||
-        currentUrl.contains("accounts.google.com", ignoreCase = true) ||
-        currentUrl.contains("login.microsoftonline.com", ignoreCase = true) ||
-        currentUrl.contains("/auth/login", ignoreCase = true)
-
-    val latestIsAuthPage by rememberUpdatedState(isAuthPage)
     val latestOnExtracted by rememberUpdatedState(onExtractedJson)
     val latestOnError by rememberUpdatedState(onError)
 
@@ -99,17 +90,15 @@ fun WebVerificationSheet(
 
         val explicitError = ChatGptShareParser.extractBridgeError(payload)
         if (explicitError != null) {
-            if (lastTriggerWasManual || !latestIsAuthPage) {
-                hasDispatchedExtraction = true
-                latestOnError(explicitError)
-            }
+            hasDispatchedExtraction = true
+            latestOnError(explicitError)
             return
         }
 
         val debugInfo = ChatGptShareParser.extractBridgeDebug(payload)
         if (debugInfo != null) {
             if (lastTriggerWasManual) {
-                statusText = "No chat messages found yet ($debugInfo). Open a conversation first."
+                statusText = "Waiting for messages to render ($debugInfo)…"
             }
             return
         }
@@ -128,13 +117,13 @@ fun WebVerificationSheet(
         view.evaluateJavascript(ChatGptShareParser.DOM_ASYNC_EXTRACTION_JS, null)
     }
 
-    LaunchedEffect(url, autoExtract) {
-        if (autoExtract) {
-            while (!hasDispatchedExtraction) {
-                delay(1200L)
-                if (!latestIsAuthPage) {
-                    triggerExtraction(webViewRef, manualTrigger = false)
-                }
+    LaunchedEffect(url) {
+        var elapsedMs = 0L
+        while (!hasDispatchedExtraction) {
+            delay(1100L)
+            elapsedMs += 1100L
+            if (pageFinished || elapsedMs >= 3300L) {
+                triggerExtraction(webViewRef, manualTrigger = false)
             }
         }
     }
@@ -176,11 +165,7 @@ fun WebVerificationSheet(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = if (isAuthPage) {
-                                "Sign in below — your session stays saved for future exports."
-                            } else {
-                                statusText
-                            },
+                            text = statusText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -203,30 +188,6 @@ fun WebVerificationSheet(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.verification_cancel),
                         )
-                    }
-                }
-
-                if (isAuthPage) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Text(
-                                text = "Tip: If 'Continue with Google' says browser not secure, go back and choose 'Continue with email' using your Gmail address and 6-digit login code.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
                     }
                 }
 
@@ -255,7 +216,7 @@ fun WebVerificationSheet(
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.loadsImagesAutomatically = true
-                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.javaScriptCanOpenWindowsAutomatically = false
                                 settings.setSupportMultipleWindows(false)
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
@@ -301,15 +262,10 @@ fun WebVerificationSheet(
                                         if (!loadedUrl.isNullOrBlank()) {
                                             currentUrl = loadedUrl
                                         }
+                                        pageFinished = true
                                         CookieManager.getInstance().flush()
-                                        statusText = if (autoExtract) {
-                                            "Waiting for conversation messages to render…"
-                                        } else {
-                                            "Open any conversation, then tap Extract Chat to PDF."
-                                        }
-                                        if (autoExtract && !latestIsAuthPage) {
-                                            triggerExtraction(view, manualTrigger = false)
-                                        }
+                                        statusText = "Extracting conversation automatically…"
+                                        triggerExtraction(view, manualTrigger = false)
                                     }
 
                                     override fun onReceivedError(

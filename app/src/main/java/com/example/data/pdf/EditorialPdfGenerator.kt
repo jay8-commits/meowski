@@ -124,6 +124,7 @@ class EditorialPdfGenerator(private val context: Context) {
                 cursorY = drawTurnHeader(
                     canvas = canvas!!,
                     turn = turn,
+                    providerName = transcript.provider.displayName,
                     includeTimestamps = options.includeTimestamps,
                     contentWidth = contentWidth,
                     startY = cursorY,
@@ -197,7 +198,12 @@ class EditorialPdfGenerator(private val context: Context) {
             typeface = Typeface.create(monoTypeface, Typeface.BOLD)
             letterSpacing = 0.08f
         }
-        canvas.drawText("THREADPRESS · CHATGPT CONVERSATION ARCHIVE", marginX, y + 8f, kickerPaint)
+        canvas.drawText(
+            "THREADPRESS · ${transcript.provider.displayName.uppercase(Locale.US)} CONVERSATION ARCHIVE",
+            marginX,
+            y + 8f,
+            kickerPaint,
+        )
         y += 18f
 
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -257,6 +263,7 @@ class EditorialPdfGenerator(private val context: Context) {
     private fun drawTurnHeader(
         canvas: Canvas,
         turn: ChatTurn,
+        providerName: String,
         includeTimestamps: Boolean,
         contentWidth: Int,
         startY: Float,
@@ -264,7 +271,11 @@ class EditorialPdfGenerator(private val context: Context) {
         val isUser = turn.role == SpeakerRole.USER
         val pillBgColor = if (isUser) terracottaTint else sageTint
         val pillTextColor = if (isUser) terracottaAccent else sageAccent
-        val label = turn.role.displayName.uppercase(Locale.US)
+        val label = if (isUser) {
+            turn.role.displayName.uppercase(Locale.US)
+        } else {
+            providerName.uppercase(Locale.US)
+        }
 
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = pillBgColor

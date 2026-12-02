@@ -25,10 +25,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -366,7 +366,7 @@ fun LibraryScreen(
                                         .testTag("read_pdf_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.MenuBook,
+                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
                                     )

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.Icon
@@ -29,7 +31,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,15 +46,20 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.media.MediaPlatformParser
+import com.example.data.parser.ChatGptShareParser
 import com.example.ui.screens.ConvertScreen
+import com.example.ui.screens.DownloaderScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.theme.ThreadPressTheme
 import com.example.ui.viewmodel.ConvertViewModel
+import com.example.ui.viewmodel.DownloaderViewModel
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.ThreadPressViewModelFactory
 
 const val ROUTE_CONVERT = "convert"
+const val ROUTE_MEDIA = "media"
 const val ROUTE_LIBRARY = "library"
 const val ROUTE_READER = "reader/{pdfId}"
 
@@ -66,7 +75,9 @@ class MainActivity : ComponentActivity() {
 
     private val viewModelFactory by lazy { ThreadPressViewModelFactory(application) }
     private val convertViewModel: ConvertViewModel by viewModels { viewModelFactory }
+    private val downloaderViewModel: DownloaderViewModel by viewModels { viewModelFactory }
     private val libraryViewModel: LibraryViewModel by viewModels { viewModelFactory }
+    private val pendingRouteState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,7 +88,10 @@ class MainActivity : ComponentActivity() {
             ThreadPressTheme {
                 ThreadPressApp(
                     convertViewModel = convertViewModel,
+                    downloaderViewModel = downloaderViewModel,
                     libraryViewModel = libraryViewModel,
+                    pendingRoute = pendingRouteState.value,
+                    onConsumePendingRoute = { pendingRouteState.value = null },
                 )
             }
         }
@@ -90,10 +104,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!sharedText.isNullOrBlank()) {
-                convertViewModel.applySharedText(sharedText)
+                when {
+                    ChatGptShareParser.extractValidShareUrl(sharedText) != null -> {
+                        convertViewModel.applySharedText(sharedText)
+                        pendingRouteState.value = ROUTE_CONVERT
+                    }
+                    MediaPlatformParser.extractMediaUrl(sharedText) != null -> {
+                        downloaderViewModel.applySharedMediaUrl(sharedText)
+                        pendingRouteState.value = ROUTE_MEDIA
+                    }
+                    else -> {
+                        convertViewModel.applySharedText(sharedText)
+                    }
+                }
             }
         }
     }
@@ -102,12 +128,28 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ThreadPressApp(
     convertViewModel: ConvertViewModel,
+    downloaderViewModel: DownloaderViewModel,
     libraryViewModel: LibraryViewModel,
+    pendingRoute: String? = null,
+    onConsumePendingRoute: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    LaunchedEffect(pendingRoute) {
+        if (pendingRoute != null && pendingRoute != currentRoute) {
+            navController.navigate(pendingRoute) {
+                popUpTo(ROUTE_CONVERT) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            onConsumePendingRoute()
+        } else if (pendingRoute != null) {
+            onConsumePendingRoute()
+        }
+    }
 
     val destinations = remember {
         listOf(
@@ -119,6 +161,13 @@ fun ThreadPressApp(
                 testTag = "nav_tab_convert",
             ),
             TopDestination(
+                route = ROUTE_MEDIA,
+                labelRes = R.string.nav_media,
+                selectedIcon = Icons.Rounded.DownloadForOffline,
+                unselectedIcon = Icons.Outlined.DownloadForOffline,
+                testTag = "nav_tab_media",
+            ),
+            TopDestination(
                 route = ROUTE_LIBRARY,
                 labelRes = R.string.nav_library,
                 selectedIcon = Icons.Rounded.FolderCopy,
@@ -128,7 +177,9 @@ fun ThreadPressApp(
         )
     }
 
-    val showTopLevelNav = currentRoute == ROUTE_CONVERT || currentRoute == ROUTE_LIBRARY
+    val showTopLevelNav = currentRoute == ROUTE_CONVERT ||
+        currentRoute == ROUTE_MEDIA ||
+        currentRoute == ROUTE_LIBRARY
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -216,6 +267,13 @@ fun ThreadPressApp(
                             onOpenReader = { pdfId ->
                                 navController.navigate("reader/$pdfId")
                             },
+                        )
+                    }
+
+                    composable(ROUTE_MEDIA) {
+                        DownloaderScreen(
+                            viewModel = downloaderViewModel,
+                            snackbarHostState = snackbarHostState,
                         )
                     }
 

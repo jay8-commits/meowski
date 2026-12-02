@@ -15,6 +15,7 @@ import com.example.data.pdf.EditorialPdfGenerator
 import com.example.data.repository.PdfArchiveRepository
 import com.example.data.storage.DownloadExportResult
 import com.example.data.storage.PdfFileStorage
+import com.example.domain.model.AiProvider
 import com.example.domain.model.ConversationTranscript
 import com.example.domain.model.ConversionState
 import com.example.domain.model.PageSizeFormat
@@ -44,29 +45,76 @@ class ConvertViewModel(
         .map { ChatGptShareParser.extractValidShareUrl(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    val detectedProvider: StateFlow<AiProvider?> = validShareUrl
+        .map { url -> url?.let { ChatGptShareParser.detectProvider(it) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     private val _options = MutableStateFlow(PdfExportOptions())
     val options: StateFlow<PdfExportOptions> = _options.asStateFlow()
 
     private val _conversionState = MutableStateFlow<ConversionState>(ConversionState.Idle)
     val conversionState: StateFlow<ConversionState> = _conversionState.asStateFlow()
 
+    private var lastAutoStartedUrl: String? = null
+
+    private fun isBusy(): Boolean {
+        return when (_conversionState.value) {
+            is ConversionState.FetchingPage,
+            is ConversionState.NeedsInteractiveVerification,
+            is ConversionState.ExtractingMessages,
+            is ConversionState.DownloadingImages,
+            is ConversionState.RenderingPdf,
+            is ConversionState.SavingFiles,
+            -> true
+            else -> false
+        }
+    }
+
     fun updateUrlInput(raw: String) {
+        val previous = _urlInput.value
         _urlInput.value = raw
         if (_conversionState.value is ConversionState.Error || _conversionState.value is ConversionState.Success) {
             _conversionState.value = ConversionState.Idle
         }
+        val extracted = ChatGptShareParser.extractValidShareUrl(raw)
+        val lengthDelta = kotlin.math.abs(raw.length - previous.length)
+        val isReplacedPaste = previous.isNotBlank() &&
+            raw != previous &&
+            lengthDelta != 1 &&
+            !raw.startsWith(previous) &&
+            !previous.startsWith(raw)
+        val looksLikePaste = (raw.length - previous.length) >= 6 || previous.isBlank() || isReplacedPaste
+        if (extracted != null && looksLikePaste && extracted != lastAutoStartedUrl && !isBusy()) {
+            startConversion()
+        }
+    }
+
+    fun pasteAndConvert(pastedText: String) {
+        val extracted = ChatGptShareParser.extractValidShareUrl(pastedText)
+        _urlInput.value = extracted ?: pastedText.trim()
+        _conversionState.value = ConversionState.Idle
+        lastAutoStartedUrl = null
+        if (extracted != null && !isBusy()) {
+            startConversion()
+        }
     }
 
     fun applySharedText(sharedText: String) {
-        val extracted = ChatGptShareParser.extractValidShareUrl(sharedText) ?: sharedText.trim()
-        if (extracted.isNotEmpty()) {
-            _urlInput.value = extracted
+        val extracted = ChatGptShareParser.extractValidShareUrl(sharedText)
+        val normalized = extracted ?: sharedText.trim()
+        if (normalized.isNotEmpty()) {
+            _urlInput.value = normalized
             _conversionState.value = ConversionState.Idle
+            lastAutoStartedUrl = null
+            if (extracted != null && !isBusy()) {
+                startConversion()
+            }
         }
     }
 
     fun clearUrl() {
         _urlInput.value = ""
+        lastAutoStartedUrl = null
         _conversionState.value = ConversionState.Idle
     }
 
@@ -87,16 +135,17 @@ class ConvertViewModel(
     }
 
     fun startConversion() {
+        if (isBusy()) return
         val shareUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value)
         if (shareUrl == null) {
             _conversionState.value = ConversionState.Error(
-                message = "Please enter a valid ChatGPT share link (e.g. https://chatgpt.com/share/...).",
+                message = "Please enter a valid AI conversation share link (ChatGPT, Claude, Gemini, Perplexity, Grok, DeepSeek, Poe, or Copilot).",
                 canRetryWithBrowser = false,
             )
             return
         }
 
-        // Normalize input field to the clean extracted URL
+        lastAutoStartedUrl = shareUrl
         _urlInput.value = shareUrl
 
         viewModelScope.launch {
@@ -119,36 +168,20 @@ class ConvertViewModel(
     }
 
     fun openInteractiveVerification() {
-        val shareUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value)
-            ?: "https://chatgpt.com/"
-        _conversionState.value = ConversionState.NeedsInteractiveVerification(
-            url = shareUrl,
-            autoExtract = true,
-        )
-    }
-
-    fun openChatGptLoginBrowser() {
-        val targetUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value)
-            ?: "https://chatgpt.com/"
-        _conversionState.value = ConversionState.NeedsInteractiveVerification(
-            url = targetUrl,
-            autoExtract = false,
-        )
+        val shareUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value) ?: return
+        _conversionState.value = ConversionState.NeedsInteractiveVerification(url = shareUrl)
     }
 
     fun onBrowserBridgeExtracted(jsonPayload: String, resolvedUrl: String? = null) {
-        val currentUrl = resolvedUrl?.takeIf { it.isNotBlank() }
-            ?: ChatGptShareParser.extractValidShareUrl(_urlInput.value)
+        val currentUrl = ChatGptShareParser.extractValidShareUrl(_urlInput.value)
+            ?: resolvedUrl?.takeIf { it.isNotBlank() }
             ?: _urlInput.value.trim()
-        if (resolvedUrl != null && resolvedUrl.contains("chatgpt.com")) {
-            _urlInput.value = resolvedUrl
-        }
         viewModelScope.launch {
             _conversionState.value = ConversionState.ExtractingMessages
             val transcript = ChatGptShareParser.parseBridgeJson(jsonPayload, currentUrl)
             if (transcript == null || transcript.turns.isEmpty()) {
                 _conversionState.value = ConversionState.Error(
-                    message = "Could not extract messages from this page. Ensure the conversation is open and try again.",
+                    message = "Could not extract messages from this shared link. Please verify the link is public and try again.",
                     canRetryWithBrowser = true,
                 )
             } else {
@@ -307,6 +340,9 @@ class ThreadPressViewModelFactory(application: Application) : ViewModelProvider.
     private val repository by lazy { PdfArchiveRepository(database.pdfArchiveDao(), storage) }
     private val fetcher by lazy { ChatGptFetcher(appContext) }
     private val pdfGenerator by lazy { EditorialPdfGenerator(appContext) }
+    private val mediaService by lazy {
+        com.example.data.media.MediaDownloaderService(appContext, database.downloadedMediaDao())
+    }
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -315,6 +351,8 @@ class ThreadPressViewModelFactory(application: Application) : ViewModelProvider.
                 ConvertViewModel(fetcher, pdfGenerator, repository) as T
             modelClass.isAssignableFrom(LibraryViewModel::class.java) ->
                 LibraryViewModel(repository) as T
+            modelClass.isAssignableFrom(DownloaderViewModel::class.java) ->
+                DownloaderViewModel(mediaService, database.downloadedMediaDao()) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

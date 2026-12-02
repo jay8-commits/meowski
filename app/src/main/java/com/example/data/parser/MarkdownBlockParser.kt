@@ -1,19 +1,33 @@
 package com.example.data.parser
 
 import com.example.domain.model.ContentBlock
+import com.example.domain.model.ImageAttachment
 
 object MarkdownBlockParser {
 
     private val headingRegex = Regex("^(#{1,4})\\s+(.+)$")
     private val orderedListRegex = Regex("^\\d+[.)]\\s+(.+)$")
     private val unorderedListRegex = Regex("^[-*•]\\s+(.+)$")
+    private val markdownImageRegex = Regex("!\\[([^\\]]*)]\\((https?://[^)\\s]+|data:image/[^)\\s]+)\\)")
     private val linkRegex = Regex("\\[([^\\]]+)]\\((https?://[^)]+)\\)")
     private val boldRegex = Regex("(\\*\\*|__)(.*?)\\1")
     private val italicRegex = Regex("(?<!\\*)\\*(?!\\*)([^*]+)(?<!\\*)\\*(?!\\*)")
     private val inlineCodeRegex = Regex("`([^`]+)`")
 
+    fun extractMarkdownImages(rawMarkdown: String): List<ImageAttachment> {
+        return markdownImageRegex.findAll(rawMarkdown).mapNotNull { match ->
+            val url = match.groupValues[2].trim()
+            if (url.isBlank()) null
+            else ImageAttachment(
+                sourceUrl = url,
+                altText = match.groupValues[1].trim(),
+            )
+        }.toList()
+    }
+
     fun parse(rawMarkdown: String): List<ContentBlock> {
-        val normalized = rawMarkdown.replace("\r\n", "\n").trim()
+        val withoutImageTags = markdownImageRegex.replace(rawMarkdown, "")
+        val normalized = withoutImageTags.replace("\r\n", "\n").trim()
         if (normalized.isEmpty()) return emptyList()
 
         val lines = normalized.split("\n")
@@ -38,7 +52,7 @@ object MarkdownBlockParser {
                     codeLines.add(lines[i])
                     i++
                 }
-                if (i < lines.size) i++ // consume closing ```
+                if (i < lines.size) i++
                 blocks.add(ContentBlock.CodeBlock(lang, codeLines.joinToString("\n").trimEnd()))
                 continue
             }

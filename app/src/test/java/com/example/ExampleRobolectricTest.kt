@@ -62,6 +62,26 @@ class ExampleRobolectricTest {
 
             dao.deleteById(id)
             assertTrue(dao.observeAll().first().isEmpty())
+
+            val mediaDao = db.downloadedMediaDao()
+            val mediaId = mediaDao.insert(
+                com.example.data.local.DownloadedMediaEntity(
+                    title = "Sample Reel",
+                    platformName = "TikTok",
+                    formatLabel = "MP4 HD (No Watermark)",
+                    extension = "mp4",
+                    mimeType = "video/mp4",
+                    sourceUrl = "https://vt.tiktok.com/test/",
+                    localFilePath = "/tmp/sample.mp4",
+                    fileSizeBytes = 102400L,
+                    noWatermark = true,
+                )
+            )
+            val savedMedia = mediaDao.observeAll().first()
+            assertEquals(1, savedMedia.size)
+            assertEquals(mediaId, savedMedia.first().id)
+            mediaDao.delete(savedMedia.first())
+            assertTrue(mediaDao.observeAll().first().isEmpty())
         } finally {
             db.close()
         }

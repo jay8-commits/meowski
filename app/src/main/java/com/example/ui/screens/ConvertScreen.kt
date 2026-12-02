@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.AutoAwesomeMotion
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Verified
@@ -101,6 +101,7 @@ fun ConvertScreen(
 
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val validUrl by viewModel.validShareUrl.collectAsStateWithLifecycle()
+    val detectedProvider by viewModel.detectedProvider.collectAsStateWithLifecycle()
     val options by viewModel.options.collectAsStateWithLifecycle()
     val conversionState by viewModel.conversionState.collectAsStateWithLifecycle()
 
@@ -124,10 +125,11 @@ fun ConvertScreen(
         val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
         if (clipText.isNullOrBlank()) {
             scope.launch {
-                snackbarHostState.showSnackbar("Clipboard is empty. Copy a ChatGPT share link first.")
+                snackbarHostState.showSnackbar("Clipboard is empty. Copy an AI conversation share link first.")
             }
         } else {
-            viewModel.applySharedText(clipText)
+            focusManager.clearFocus()
+            viewModel.pasteAndConvert(clipText)
         }
     }
 
@@ -163,7 +165,6 @@ fun ConvertScreen(
         val verifyState = conversionState as ConversionState.NeedsInteractiveVerification
         WebVerificationSheet(
             url = verifyState.url,
-            autoExtract = verifyState.autoExtract,
             onExtractedJson = { json, resolvedUrl ->
                 viewModel.onBrowserBridgeExtracted(json, resolvedUrl)
             },
@@ -326,7 +327,7 @@ fun ConvertScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (validUrl != null) {
+                                if (validUrl != null && detectedProvider != null) {
                                     Icon(
                                         imageVector = Icons.Rounded.Verified,
                                         contentDescription = null,
@@ -334,7 +335,10 @@ fun ConvertScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Text(
-                                        text = stringResource(R.string.url_validation_ready),
+                                        text = stringResource(
+                                            R.string.url_validation_ready,
+                                            detectedProvider!!.displayName,
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -490,24 +494,6 @@ fun ConvertScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                 )
                             }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                focusManager.clearFocus()
-                                viewModel.openChatGptLoginBrowser()
-                            },
-                            enabled = !isProcessing,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("open_chatgpt_login_button"),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_open_chatgpt_login),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
                         }
                     }
                 }
@@ -694,7 +680,7 @@ fun ConvertScreen(
                                             .testTag("open_reader_button"),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.MenuBook,
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )

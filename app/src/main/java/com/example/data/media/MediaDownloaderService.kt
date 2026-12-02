@@ -1,0 +1,663 @@
+package com.example.data.media
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.webkit.CookieManager
+import androidx.core.content.FileProvider
+import com.example.data.local.DownloadedMediaDao
+import com.example.data.local.DownloadedMediaEntity
+import com.example.domain.model.MediaFormatType
+import com.example.domain.model.MediaPlatform
+import com.example.domain.model.MediaQualityOption
+import com.example.domain.model.ResolvedMediaInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.URI
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+sealed interface MediaResolveOutcome {
+    data class Success(val info: ResolvedMediaInfo) : MediaResolveOutcome
+    data class NeedsWebExtraction(val url: String, val platform: MediaPlatform) : MediaResolveOutcome
+    data class Error(val message: String) : MediaResolveOutcome
+}
+
+data class MediaSaveResult(
+    val entity: DownloadedMediaEntity,
+    val savedToPublicGallery: Boolean,
+    val needsManualSavePrompt: Boolean,
+)
+
+class MediaDownloaderService(
+    private val context: Context,
+    private val mediaDao: DownloadedMediaDao,
+) {
+    private val client = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
+        )
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val desktopUa =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    private val mobileUa =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    suspend fun resolveMedia(url: String): MediaResolveOutcome = withContext(Dispatchers.IO) {
+        val platform = MediaPlatformParser.detectPlatform(url)
+        try {
+            when (platform) {
+                MediaPlatform.YOUTUBE -> resolveYouTube(url)
+                MediaPlatform.TIKTOK -> resolveTikTok(url)
+                MediaPlatform.TWITTER_X -> resolveTwitterX(url)
+                MediaPlatform.REDDIT -> resolveReddit(url)
+                MediaPlatform.STREAMABLE -> resolveStreamable(url)
+                MediaPlatform.VIMEO -> resolveVimeo(url)
+                MediaPlatform.INSTAGRAM -> resolveInstagram(url)
+                MediaPlatform.PINTEREST -> resolvePinterest(url)
+                MediaPlatform.FACEBOOK,
+                MediaPlatform.THREADS,
+                MediaPlatform.OTHER,
+                -> resolveViaHtmlOrWeb(url, platform)
+            }
+        } catch (e: Exception) {
+            MediaResolveOutcome.Error(e.message ?: "Failed to inspect ${platform.displayName} link.")
+        }
+    }
+
+    private fun resolveYouTube(url: String): MediaResolveOutcome {
+        val videoId = MediaPlatformParser.extractYouTubeVideoId(url)
+            ?: return MediaResolveOutcome.NeedsWebExtraction(url, MediaPlatform.YOUTUBE)
+
+        data class InnerTubeClient(
+            val clientIdHeader: String,
+            val clientVersion: String,
+            val userAgent: String,
+            val bodyJson: String,
+        )
+
+        val clients = listOf(
+            InnerTubeClient(
+                clientIdHeader = "5",
+                clientVersion = "19.45.4",
+                userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)",
+                bodyJson = """{"context":{"client":{"clientName":"IOS","clientVersion":"19.45.4","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.1.0.22B83","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+            ),
+            InnerTubeClient(
+                clientIdHeader = "28",
+                clientVersion = "1.60.19",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.60.19","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+            ),
+            InnerTubeClient(
+                clientIdHeader = "85",
+                clientVersion = "2.0",
+                userAgent = desktopUa,
+                bodyJson = """{"context":{"client":{"clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"en","gl":"US"},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+            ),
+        )
+
+        for (ytClient in clients) {
+            val body = ytClient.bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType())
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .post(body)
+                .header("Content-Type", "application/json")
+                .header("Origin", "https://www.youtube.com")
+                .header("X-YouTube-Client-Name", ytClient.clientIdHeader)
+                .header("X-YouTube-Client-Version", ytClient.clientVersion)
+                .header("User-Agent", ytClient.userAgent)
+                .build()
+
+            runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val json = resp.body?.string().orEmpty()
+                        MediaPlatformParser.parseYouTubePlayerJson(json, url)?.let {
+                            return MediaResolveOutcome.Success(it)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Try direct watch HTML for ytInitialPlayerResponse
+        val html = fetchText("https://www.youtube.com/watch?v=$videoId&bpctr=9999999999&has_verified=1", desktopUa).second
+        val marker = "var ytInitialPlayerResponse = "
+        val start = html.indexOf(marker)
+        if (start >= 0) {
+            extractJsonBlock(html, start + marker.length)?.let { json ->
+                MediaPlatformParser.parseYouTubePlayerJson(json, url)?.let {
+                    return MediaResolveOutcome.Success(it)
+                }
+            }
+        }
+
+        return MediaResolveOutcome.NeedsWebExtraction("https://m.youtube.com/watch?v=$videoId", MediaPlatform.YOUTUBE)
+    }
+
+    private fun resolveTikTok(url: String): MediaResolveOutcome {
+        val formBody = FormBody.Builder()
+            .add("url", url)
+            .add("hd", "1")
+            .build()
+        val req = Request.Builder()
+            .url("https://www.tikwm.com/api/")
+            .post(formBody)
+            .header("User-Agent", mobileUa)
+            .header("Accept", "application/json")
+            .build()
+
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val json = resp.body?.string().orEmpty()
+                    MediaPlatformParser.parseTikWmJson(json, url)?.let {
+                        return MediaResolveOutcome.Success(it)
+                    }
+                }
+            }
+        }
+
+        return resolveViaHtmlOrWeb(url, MediaPlatform.TIKTOK)
+    }
+
+    private fun resolveTwitterX(url: String): MediaResolveOutcome {
+        val pair = MediaPlatformParser.extractXStatusPair(url)
+        if (pair != null) {
+            val (user, statusId) = pair
+            val apiUrls = listOf(
+                "https://api.fxtwitter.com/$user/status/$statusId",
+                "https://api.vxtwitter.com/$user/status/$statusId",
+            )
+            for (apiUrl in apiUrls) {
+                val (_, json) = fetchText(apiUrl, mobileUa)
+                if (json.isNotBlank()) {
+                    MediaPlatformParser.parseFxTwitterJson(json, url)?.let {
+                        return MediaResolveOutcome.Success(it)
+                    }
+                }
+            }
+        }
+        return MediaResolveOutcome.NeedsWebExtraction(url, MediaPlatform.TWITTER_X)
+    }
+
+    private fun resolveReddit(url: String): MediaResolveOutcome {
+        val (resolvedUrl, _) = fetchText(url, mobileUa)
+        val cleanBase = resolvedUrl.substringBefore("?").trimEnd('/')
+        val jsonUrl = "$cleanBase.json?raw_json=1"
+        val (_, json) = fetchText(jsonUrl, "ThreadPress/1.0 (Android)")
+        if (json.isNotBlank()) {
+            MediaPlatformParser.parseRedditJson(json, url)?.let {
+                return MediaResolveOutcome.Success(it)
+            }
+        }
+        return MediaResolveOutcome.NeedsWebExtraction(resolvedUrl, MediaPlatform.REDDIT)
+    }
+
+    private fun resolveStreamable(url: String): MediaResolveOutcome {
+        val code = Regex("""streamable\.com/(?:e/)?([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+            .find(url)?.groupValues?.getOrNull(1)
+        if (code != null) {
+            val (_, json) = fetchText("https://api.streamable.com/videos/$code", mobileUa)
+            MediaPlatformParser.parseStreamableJson(json, url)?.let {
+                return MediaResolveOutcome.Success(it)
+            }
+        }
+        return resolveViaHtmlOrWeb(url, MediaPlatform.STREAMABLE)
+    }
+
+    private fun resolveVimeo(url: String): MediaResolveOutcome {
+        val id = Regex("""vimeo\.com/(?:video/)?(\d+)""").find(url)?.groupValues?.getOrNull(1)
+        if (id != null) {
+            val (_, json) = fetchText("https://player.vimeo.com/video/$id/config", desktopUa)
+            MediaPlatformParser.parseVimeoConfigJson(json, url)?.let {
+                return MediaResolveOutcome.Success(it)
+            }
+        }
+        return resolveViaHtmlOrWeb(url, MediaPlatform.VIMEO)
+    }
+
+    private fun resolveInstagram(url: String): MediaResolveOutcome {
+        var shortcode = MediaPlatformParser.extractInstagramShortcode(url)
+        var targetUrl = url
+        var initialHtml = ""
+        if (shortcode == null) {
+            val (finalUrl, html) = fetchText(url, desktopUa)
+            targetUrl = finalUrl
+            initialHtml = html
+            shortcode = MediaPlatformParser.extractInstagramShortcode(finalUrl)
+        }
+        if (shortcode != null) {
+            val embedUrl = "https://www.instagram.com/p/$shortcode/embed/captioned/"
+            val (_, embedHtml) = fetchText(embedUrl, desktopUa)
+            MediaPlatformParser.parseSocialHtml(embedHtml, targetUrl, MediaPlatform.INSTAGRAM)?.let {
+                return MediaResolveOutcome.Success(it)
+            }
+        }
+        if (initialHtml.isNotBlank()) {
+            MediaPlatformParser.parseSocialHtml(initialHtml, targetUrl, MediaPlatform.INSTAGRAM)?.let {
+                return MediaResolveOutcome.Success(it)
+            }
+        }
+        return resolveViaHtmlOrWeb(targetUrl, MediaPlatform.INSTAGRAM)
+    }
+
+    private fun resolvePinterest(url: String): MediaResolveOutcome {
+        val (finalUrl, html) = fetchText(url, desktopUa)
+        MediaPlatformParser.parseSocialHtml(html, finalUrl, MediaPlatform.PINTEREST)?.let {
+            return MediaResolveOutcome.Success(it)
+        }
+        return MediaResolveOutcome.NeedsWebExtraction(finalUrl, MediaPlatform.PINTEREST)
+    }
+
+    private fun resolveViaHtmlOrWeb(url: String, platform: MediaPlatform): MediaResolveOutcome {
+        val (finalUrl, html) = fetchText(url, desktopUa)
+        MediaPlatformParser.parseSocialHtml(html, finalUrl, platform)?.let {
+            return MediaResolveOutcome.Success(it)
+        }
+        return MediaResolveOutcome.NeedsWebExtraction(finalUrl, platform)
+    }
+
+    suspend fun downloadAndSaveMedia(
+        info: ResolvedMediaInfo,
+        option: MediaQualityOption,
+        onDownloading: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+        onMuxing: () -> Unit,
+        onSaving: () -> Unit,
+    ): MediaSaveResult = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.cacheDir, "media_tmp").apply { if (!exists()) mkdirs() }
+        val stamp = System.currentTimeMillis()
+        val mainTemp = File(cacheDir, "main_$stamp.${option.extension}")
+        val audioTemp = File(cacheDir, "audio_$stamp.m4a")
+        val muxTemp = File(cacheDir, "muxed_$stamp.mp4")
+
+        try {
+            // Avoid sending YouTube web Referer to googlevideo.com signed CDN URLs
+            val referer = if (info.platform == MediaPlatform.YOUTUBE) null else extractOrigin(info.sourceUrl)
+            val hasPairedAudio = !option.pairedAudioUrl.isNullOrBlank() && option.formatType == MediaFormatType.MP4_VIDEO
+
+            val (downloadedOk, audioOk) = coroutineScope {
+                val mainJob = async {
+                    fastDownloadToFile(
+                        url = option.downloadUrl,
+                        referer = referer,
+                        targetFile = mainTemp,
+                        onProgress = onDownloading,
+                    )
+                }
+                val audioJob = if (hasPairedAudio) {
+                    async {
+                        fastDownloadToFile(
+                            url = option.pairedAudioUrl!!,
+                            referer = referer,
+                            targetFile = audioTemp,
+                            onProgress = { _, _ -> },
+                        )
+                    }
+                } else null
+
+                mainJob.await() to (audioJob?.await() ?: false)
+            }
+
+            if (!downloadedOk || !mainTemp.exists() || mainTemp.length() <= 0L) {
+                throw IllegalStateException("Could not download media stream from ${info.platform.displayName}.")
+            }
+
+            var finalSourceFile = mainTemp
+            if (hasPairedAudio && audioOk && audioTemp.exists() && audioTemp.length() > 0L) {
+                onMuxing()
+                val muxed = MediaMuxerHelper.muxVideoAndAudio(mainTemp, audioTemp, muxTemp)
+                if (muxed && muxTemp.exists() && muxTemp.length() > 0L) {
+                    finalSourceFile = muxTemp
+                }
+            }
+
+            onSaving()
+            val mediaArchiveDir = File(context.filesDir, "media").apply { if (!exists()) mkdirs() }
+            val safeTitle = info.title
+                .replace(Regex("[^A-Za-z0-9._ -]"), "")
+                .trim()
+                .replace(Regex("\\s+"), "_")
+                .take(48)
+                .ifBlank { "${info.platform.displayName}_Media" }
+            val fileName = "${safeTitle}_${stamp}.${option.extension}"
+            val permanentFile = File(mediaArchiveDir, fileName)
+            finalSourceFile.copyTo(permanentFile, overwrite = true)
+
+            val publicUri = exportToPublicGallery(permanentFile, fileName, option)
+            val entity = DownloadedMediaEntity(
+                title = info.title,
+                platformName = info.platform.displayName,
+                formatLabel = option.label,
+                extension = option.extension,
+                mimeType = option.mimeType,
+                sourceUrl = info.sourceUrl,
+                localFilePath = permanentFile.absolutePath,
+                publicUri = publicUri?.toString(),
+                fileSizeBytes = permanentFile.length(),
+                noWatermark = option.noWatermark,
+            )
+            val id = mediaDao.insert(entity)
+            MediaSaveResult(
+                entity = entity.copy(id = id),
+                savedToPublicGallery = publicUri != null,
+                needsManualSavePrompt = publicUri == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q,
+            )
+        } finally {
+            runCatching { mainTemp.delete() }
+            runCatching { audioTemp.delete() }
+            runCatching { muxTemp.delete() }
+        }
+    }
+
+    /**
+     * Multi-connection parallel Range chunk downloader (4 threads for >= 1.5 MB when supported),
+     * falling back to 64KB streaming + no-Referer retry on 403.
+     */
+    private suspend fun fastDownloadToFile(
+        url: String,
+        referer: String?,
+        targetFile: File,
+        onProgress: (Long, Long) -> Unit,
+    ): Boolean {
+        val probe = probeRangeSupport(url, referer)
+            ?: if (!referer.isNullOrBlank()) probeRangeSupport(url, null) else null
+
+        if (probe != null && probe.supportsRanges && probe.contentLength >= 1_500_000L) {
+            val effectiveReferer = probe.effectiveReferer
+            val ok = parallelChunkDownload(
+                url = url,
+                referer = effectiveReferer,
+                totalBytes = probe.contentLength,
+                targetFile = targetFile,
+                onProgress = onProgress,
+            )
+            if (ok) return true
+        }
+
+        if (streamToFile(url, referer, targetFile, onProgress)) return true
+        if (!referer.isNullOrBlank()) {
+            return streamToFile(url, null, targetFile, onProgress)
+        }
+        return false
+    }
+
+    private data class RangeProbeResult(
+        val contentLength: Long,
+        val supportsRanges: Boolean,
+        val effectiveReferer: String?,
+    )
+
+    private fun probeRangeSupport(url: String, referer: String?): RangeProbeResult? {
+        return runCatching {
+            val req = buildDownloadRequest(url, referer)
+                .header("Range", "bytes=0-0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val acceptRanges = resp.header("Accept-Ranges").orEmpty()
+                val contentRange = resp.header("Content-Range").orEmpty()
+                val totalFromRange = contentRange.substringAfter("/", "").toLongOrNull()
+                val len = totalFromRange ?: resp.body?.contentLength() ?: -1L
+                val supports = resp.code == 206 || acceptRanges.equals("bytes", ignoreCase = true)
+                RangeProbeResult(
+                    contentLength = len,
+                    supportsRanges = supports && len > 0L,
+                    effectiveReferer = referer,
+                )
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun parallelChunkDownload(
+        url: String,
+        referer: String?,
+        totalBytes: Long,
+        targetFile: File,
+        onProgress: (Long, Long) -> Unit,
+    ): Boolean = coroutineScope {
+        val chunkCount = 4
+        val chunkSize = totalBytes / chunkCount
+        val downloadedCounter = AtomicLong(0L)
+        val lastEmitMs = AtomicLong(0L)
+
+        runCatching {
+            RandomAccessFile(targetFile, "rw").use { raf ->
+                raf.setLength(totalBytes)
+            }
+
+            val jobs = (0 until chunkCount).map { idx ->
+                val start = idx * chunkSize
+                val end = if (idx == chunkCount - 1) totalBytes - 1 else (start + chunkSize - 1)
+                async(Dispatchers.IO) {
+                    val req = buildDownloadRequest(url, referer)
+                        .header("Range", "bytes=$start-$end")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.code != 206) {
+                            throw IllegalStateException("Expected 206 Partial Content, got HTTP ${resp.code}")
+                        }
+                        val body = resp.body ?: throw IllegalStateException("Empty chunk body")
+                        val buffer = ByteArray(64 * 1024)
+                        var offset = start
+                        RandomAccessFile(targetFile, "rw").use { raf ->
+                            raf.seek(offset)
+                            body.byteStream().use { input ->
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    raf.write(buffer, 0, read)
+                                    offset += read
+                                    val totalRead = downloadedCounter.addAndGet(read.toLong())
+                                    val now = System.currentTimeMillis()
+                                    val prev = lastEmitMs.get()
+                                    if (now - prev >= 100L && lastEmitMs.compareAndSet(prev, now)) {
+                                        onProgress(totalRead, totalBytes)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            jobs.awaitAll()
+            onProgress(totalBytes, totalBytes)
+            targetFile.length() == totalBytes
+        }.getOrElse {
+            runCatching { targetFile.delete() }
+            false
+        }
+    }
+
+    suspend fun exportToCustomUri(entity: DownloadedMediaEntity, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val file = File(entity.localFilePath)
+        if (!file.exists()) return@withContext false
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            } ?: return@withContext false
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun deleteMedia(entity: DownloadedMediaEntity) = withContext(Dispatchers.IO) {
+        runCatching { File(entity.localFilePath).delete() }
+        mediaDao.delete(entity)
+    }
+
+    fun getShareUri(entity: DownloadedMediaEntity): Uri? {
+        val file = File(entity.localFilePath)
+        if (!file.exists()) return null
+        return runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull()
+    }
+
+    private fun exportToPublicGallery(
+        sourceFile: File,
+        fileName: String,
+        option: MediaQualityOption,
+    ): Uri? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return runCatching {
+            val resolver = context.contentResolver
+            val (collection, relativePath) = when (option.formatType) {
+                MediaFormatType.MP4_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/ThreadPress"
+                MediaFormatType.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MUSIC}/ThreadPress"
+                MediaFormatType.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/ThreadPress"
+            }
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, option.mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collection, values) ?: return null
+            resolver.openOutputStream(uri)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            } ?: run {
+                resolver.delete(uri, null, null)
+                return null
+            }
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+            uri
+        }.getOrNull()
+    }
+
+    private fun fetchText(url: String, userAgent: String): Pair<String, String> {
+        val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "text/html,application/json,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+        if (!cookieHeader.isNullOrBlank()) {
+            reqBuilder.header("Cookie", cookieHeader)
+        }
+        return runCatching {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                val text = if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                finalUrl to text
+            }
+        }.getOrDefault(url to "")
+    }
+
+    private fun buildDownloadRequest(url: String, referer: String?): Request.Builder {
+        val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", mobileUa)
+            .header("Accept", "*/*")
+        if (!referer.isNullOrBlank()) {
+            reqBuilder.header("Referer", referer)
+        }
+        if (!cookieHeader.isNullOrBlank()) {
+            reqBuilder.header("Cookie", cookieHeader)
+        }
+        return reqBuilder
+    }
+
+    private fun streamToFile(
+        url: String,
+        referer: String?,
+        targetFile: File,
+        onProgress: (Long, Long) -> Unit,
+    ): Boolean {
+        return runCatching {
+            client.newCall(buildDownloadRequest(url, referer).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                val body = resp.body ?: return false
+                val total = body.contentLength()
+                val buffer = ByteArray(64 * 1024)
+                var downloaded = 0L
+                var lastEmit = 0L
+
+                targetFile.outputStream().use { out ->
+                    body.byteStream().use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 100L) {
+                                lastEmit = now
+                                onProgress(downloaded, total)
+                            }
+                        }
+                    }
+                }
+                onProgress(downloaded, total)
+                downloaded > 0L
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun extractOrigin(url: String): String? = runCatching {
+        val uri = URI(url)
+        if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) {
+            "${uri.scheme}://${uri.host}/"
+        } else null
+    }.getOrNull()
+
+    private fun extractJsonBlock(text: String, startIndex: Int): String? {
+        if (startIndex >= text.length || text[startIndex] != '{') return null
+        var inStr = false
+        var escaped = false
+        var depth = 0
+        for (i in startIndex until text.length) {
+            val ch = text[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && inStr) {
+                escaped = true
+                continue
+            }
+            if (ch == '"') {
+                inStr = !inStr
+                continue
+            }
+            if (!inStr) {
+                if (ch == '{') depth++
+                else if (ch == '}') {
+                    depth--
+                    if (depth == 0) return text.substring(startIndex, i + 1)
+                }
+            }
+        }
+        return null
+    }
+}

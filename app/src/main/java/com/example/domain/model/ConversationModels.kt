@@ -2,9 +2,21 @@ package com.example.domain.model
 
 import com.example.data.local.ConvertedPdfEntity
 
+enum class AiProvider(val displayName: String) {
+    CHATGPT("ChatGPT"),
+    CLAUDE("Claude"),
+    GEMINI("Gemini"),
+    PERPLEXITY("Perplexity"),
+    GROK("Grok"),
+    DEEPSEEK("DeepSeek"),
+    POE("Poe"),
+    COPILOT("Copilot"),
+    AI_CHAT("AI Chat"),
+}
+
 enum class SpeakerRole(val displayName: String) {
     USER("You"),
-    ASSISTANT("ChatGPT"),
+    ASSISTANT("AI"),
     SYSTEM("Context"),
 }
 
@@ -51,6 +63,7 @@ data class ChatTurn(
 data class ConversationTranscript(
     val title: String,
     val sourceUrl: String,
+    val provider: AiProvider = AiProvider.CHATGPT,
     val modelSlug: String? = null,
     val snapshotTimestampLabel: String? = null,
     val capturedAtEpochMs: Long = System.currentTimeMillis(),
@@ -60,10 +73,7 @@ data class ConversationTranscript(
 sealed interface ConversionState {
     data object Idle : ConversionState
     data object FetchingPage : ConversionState
-    data class NeedsInteractiveVerification(
-        val url: String,
-        val autoExtract: Boolean = true,
-    ) : ConversionState
+    data class NeedsInteractiveVerification(val url: String) : ConversionState
     data object ExtractingMessages : ConversionState
     data class DownloadingImages(val completed: Int, val total: Int) : ConversionState
     data class RenderingPdf(val currentPage: Int) : ConversionState

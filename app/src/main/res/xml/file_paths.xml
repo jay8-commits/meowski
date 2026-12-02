@@ -3,6 +3,9 @@
     <files-path
         name="offline_pdfs"
         path="pdfs/" />
+    <files-path
+        name="offline_media"
+        path="media/" />
     <cache-path
         name="shared_cache"
         path="." />

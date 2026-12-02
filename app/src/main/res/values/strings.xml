@@ -1,20 +1,29 @@
 <resources>
     <string name="app_name">ThreadPress</string>
-    <string name="tagline_editorial">Archival Edition · ChatGPT to PDF</string>
-    <string name="nav_convert">Convert</string>
-    <string name="nav_library">Offline Library</string>
+    <string name="tagline_editorial">Archival Edition · AI Chat to PDF</string>
+    <string name="nav_convert">AI to PDF</string>
+    <string name="nav_media">Media Saver</string>
+    <string name="nav_library">PDF Library</string>
 
-    <string name="convert_hero_title">Turn any ChatGPT share link into an offline PDF.</string>
-    <string name="convert_hero_subtitle">Preserves conversation flow, timestamps, code blocks, and embedded images in a crisp reading layout.</string>
-    <string name="url_field_label">ChatGPT conversation or share link</string>
-    <string name="url_field_placeholder">https://chatgpt.com/share/… or /c/…</string>
-    <string name="action_paste_link">Paste Link</string>
+    <string name="media_tagline">No Watermark · MP4 / Audio / HD</string>
+    <string name="media_hero_title">Download videos &amp; audio without watermarks.</string>
+    <string name="media_hero_subtitle">Supports YouTube (MP4 &amp; M4A audio), TikTok (HD No-Watermark &amp; MP3), Facebook, Instagram, Pinterest, X, Reddit, Threads, Vimeo &amp; Streamable.</string>
+    <string name="media_url_label">Video, reel, or post link</string>
+    <string name="media_url_placeholder">Paste YouTube, TikTok, FB, IG, or Pinterest link…</string>
+    <string name="media_action_paste">Paste Link</string>
+    <string name="media_url_error">Enter a valid YouTube, TikTok, Facebook, Instagram, Pinterest, X, Reddit, Threads, Vimeo, or Streamable link.</string>
+    <string name="media_recent_title">Recent Saved Media</string>
+
+    <string name="convert_hero_title">Turn any AI share link into an offline PDF.</string>
+    <string name="convert_hero_subtitle">Supports ChatGPT, Claude, Gemini, Perplexity, Grok, DeepSeek, Poe &amp; Copilot. Paste a link to auto-convert with timestamps and images.</string>
+    <string name="url_field_label">AI conversation share link</string>
+    <string name="url_field_placeholder">Paste ChatGPT, Claude, Gemini, or Perplexity share link…</string>
+    <string name="action_paste_link">Paste &amp; Convert</string>
     <string name="action_clear_link">Clear link</string>
     <string name="action_convert_pdf">Convert &amp; Save PDF</string>
     <string name="action_converting">Converting…</string>
-    <string name="action_open_chatgpt_login">Sign in / Open ChatGPT</string>
-    <string name="url_validation_ready">Valid ChatGPT link ready</string>
-    <string name="url_validation_error">Enter a valid chatgpt.com/share/… or chatgpt.com/c/… link.</string>
+    <string name="url_validation_ready">%1$s share link detected — converting automatically</string>
+    <string name="url_validation_error">Enter a valid AI share link (ChatGPT, Claude, Gemini, Perplexity, Grok, DeepSeek, Poe, or Copilot).</string>
 
     <string name="section_print_options">Editorial PDF Options</string>
     <string name="option_include_timestamps">Timestamps</string>
@@ -36,21 +45,21 @@
     <string name="action_share_pdf">Share PDF</string>
     <string name="action_save_copy">Save to Downloads</string>
 
-    <string name="verification_title">ChatGPT Page &amp; Login</string>
-    <string name="verification_subtitle">Sign in or wait for the conversation to load, then ThreadPress will extract it.</string>
-    <string name="verification_extract_now">Extract Chat to PDF</string>
+    <string name="verification_title">Loading Shared Conversation</string>
+    <string name="verification_subtitle">Once the conversation finishes loading below, ThreadPress extracts and builds the PDF automatically.</string>
+    <string name="verification_extract_now">Extract Now</string>
     <string name="verification_cancel">Cancel</string>
 
-    <string name="how_to_title">How to get your link</string>
-    <string name="how_to_step_1">1. Open any conversation in ChatGPT and tap Share.</string>
-    <string name="how_to_step_2">2. Create or copy the public share link, or share it directly to ThreadPress.</string>
-    <string name="how_to_step_3">3. ThreadPress builds the PDF and stores an offline copy automatically.</string>
+    <string name="how_to_title">Supported AI Share Links</string>
+    <string name="how_to_step_1">1. Open any conversation in ChatGPT, Claude, Gemini, Perplexity, Grok, DeepSeek, Poe, or Copilot and tap Share.</string>
+    <string name="how_to_step_2">2. Copy the share link and paste it here (or share directly to ThreadPress).</string>
+    <string name="how_to_step_3">3. ThreadPress auto-converts the chat—with timestamps and images—into an offline PDF.</string>
 
     <string name="library_title">Offline Library</string>
     <string name="library_subtitle">All converted transcripts stored locally on this device</string>
     <string name="library_search_placeholder">Search saved conversations…</string>
     <string name="library_empty_title">No offline PDFs yet</string>
-    <string name="library_empty_subtitle">Convert a ChatGPT share link on the Convert tab to build your offline reading archive.</string>
+    <string name="library_empty_subtitle">Paste an AI share link on the Convert tab to build your offline reading archive.</string>
     <string name="library_no_matches_title">No matching PDFs</string>
     <string name="library_no_matches_subtitle">Try a different search keyword.</string>
 
