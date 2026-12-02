@@ -46,8 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.parser.ChatGptShareParser
+import com.squareup.moshi.JsonReader
 import kotlinx.coroutines.delay
-import org.json.JSONTokener
+import okio.Buffer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -67,8 +68,8 @@ fun WebVerificationSheet(
         view.evaluateJavascript(ChatGptShareParser.DOM_EXTRACTION_JS) { rawResult ->
             if (hasDispatchedExtraction || rawResult.isNullOrBlank() || rawResult == "null") return@evaluateJavascript
             val decoded = runCatching {
-                val parsed = JSONTokener(rawResult).nextValue()
-                parsed as? String
+                val reader = JsonReader.of(Buffer().writeUtf8(rawResult))
+                if (reader.peek() == JsonReader.Token.STRING) reader.nextString() else null
             }.getOrNull()
             if (!decoded.isNullOrBlank() && decoded.startsWith("{")) {
                 hasDispatchedExtraction = true
@@ -156,6 +157,7 @@ fun WebVerificationSheet(
 
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.loadsImagesAutomatically = true
                             settings.loadWithOverviewMode = true
                             settings.useWideViewPort = true
                             settings.userAgentString =

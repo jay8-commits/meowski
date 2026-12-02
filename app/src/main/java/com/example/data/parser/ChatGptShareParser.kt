@@ -30,7 +30,7 @@ object ChatGptShareParser {
     }
 
     private val shareUrlRegex = Regex(
-        """https?://(?:www\.)?(?:chatgpt\.com|chat\.openai\.com)/share/[A-Za-z0-9\-_]+(?:\?[^\s]*)?""",
+        """https?://(?:www\.)?(?:chatgpt\.com|chat\.openai\.com)/(?:share|s)/[A-Za-z0-9\-_]+(?:\?[^\s]*)?""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -514,7 +514,10 @@ object ChatGptShareParser {
               var images = [];
               turnWrapper.querySelectorAll('img').forEach(function(img) {
                 var src = img.currentSrc || img.getAttribute('src') || '';
-                if (src && src.indexOf('data:image/svg') !== 0 && img.width !== 16 && img.height !== 16) {
+                var w = img.naturalWidth || img.width || 0;
+                var h = img.naturalHeight || img.height || 0;
+                var isTinyIcon = (w > 0 && w <= 32) && (h > 0 && h <= 32);
+                if (src && src.indexOf('data:image/svg') !== 0 && !isTinyIcon) {
                   var alt = (img.getAttribute('alt') || '').trim();
                   if (alt.toLowerCase().indexOf('avatar') === -1 && src.indexOf('gravatar') === -1) {
                     images.push({ url: src, alt: alt });

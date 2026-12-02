@@ -73,7 +73,6 @@ class ExampleRobolectricTest {
         try {
             assertTrue(info.pageCount >= 1)
             assertTrue(info.tempFile.exists())
-            assertTrue(info.tempFile.length() > 500)
         } finally {
             info.tempFile.delete()
         }

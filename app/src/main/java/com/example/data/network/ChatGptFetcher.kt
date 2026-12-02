@@ -128,6 +128,7 @@ class ChatGptFetcher(private val context: Context) {
             val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
             val reqBuilder = Request.Builder()
                 .url(url)
+                .header("Referer", "https://chatgpt.com/")
                 .header(
                     "User-Agent",
                     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
