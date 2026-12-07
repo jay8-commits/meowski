@@ -353,12 +353,14 @@ object MediaPlatformParser {
     }
 
     fun parseTikTokRehydrationHtml(html: String, sourceUrl: String): ResolvedMediaInfo? {
-        val marker = """<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">"""
-        val start = html.indexOf(marker)
-        if (start >= 0) {
-            val end = html.indexOf("</script>", start + marker.length)
-            if (end > start) {
-                val rawJson = html.substring(start + marker.length, end).trim()
+        val scriptRegex = Regex(
+            """<script[^>]*id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val match = scriptRegex.find(html)
+        if (match != null) {
+            val rawJson = match.groupValues[1].trim()
+            if (rawJson.isNotEmpty()) {
                 val root = parseJsonObject(rawJson)
                 val defaultScope = root?.obj("__DEFAULT_SCOPE__")
                 val itemStruct = defaultScope?.obj("webapp.video-detail")?.obj("itemInfo")?.obj("itemStruct")
@@ -889,13 +891,19 @@ object MediaPlatformParser {
             Regex(""""playAddr"\s*:\s*"([^"]+)""""),
             Regex(""""downloadAddr"\s*:\s*"([^"]+)""""),
             Regex(""""V_(?:1080P|720P|480P|EXP7)"\s*:\s*\{[^}]*"url"\s*:\s*"([^"]+\.mp4[^"]*)""""),
-            Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.mp4"""),
+            Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.mp4(?:\?[^"'\s\\<>]*)?"""),
             Regex("""https://video\.twimg\.com/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*"""),
+            Regex("""https?://[^"'\s\\<>]+\.cdninstagram\.com/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*"""),
+            Regex("""<(?:video|source)[^>]+src=["']([^"']+\.mp4[^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""/video_redirect/\?src=([^"'&\s<>]+)""", RegexOption.IGNORE_CASE),
         )
         for (re in hdPatterns) {
             re.findAll(html).forEach { m ->
                 val raw = m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value
-                addVideo(raw, "MP4 HD (No Watermark)", "HD")
+                val maybeDecoded = if (m.value.contains("/video_redirect/", ignoreCase = true)) {
+                    runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+                } else raw
+                addVideo(maybeDecoded, "MP4 HD (No Watermark)", "HD")
             }
         }
 
@@ -912,18 +920,51 @@ object MediaPlatformParser {
             }
         }
 
-        // Facebook DASH manifest (separate video + audio BaseURLs inside escaped XML)
+        // Facebook DASH manifest (handles mimeType on either <AdaptationSet> or <Representation>)
         if (platform == MediaPlatform.FACEBOOK) {
             val dashMatch = Regex(""""dash_manifest"\s*:\s*"((?:[^"\\]|\\.)+)"""").find(html)
             if (dashMatch != null) {
                 val manifestXml = unescapeJsonString(dashMatch.groupValues[1])
-                val audioUrl = Regex("""<Representation[^>]+mimeType=["']audio/mp4["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-                    .find(manifestXml)?.groupValues?.getOrNull(1)
-                    ?.let(::cleanEscapedUrl)
-                val videoUrl = Regex("""<Representation[^>]+mimeType=["']video/mp4["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-                    .findAll(manifestXml)
+
+                val audioUrl = Regex(
+                    """<Representation[^>]+mimeType=["']audio/mp4["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""",
+                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+                ).find(manifestXml)?.groupValues?.getOrNull(1)?.let(::cleanEscapedUrl)
+                    ?: Regex(
+                        """<AdaptationSet[^>]*mimeType=["']audio/mp4["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""",
+                        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+                    ).find(manifestXml)?.groupValues?.getOrNull(1)?.let(::cleanEscapedUrl)
+
+                val repRegex = Regex(
+                    """<Representation[^>]+mimeType=["']video/mp4["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""",
+                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+                )
+                var videoUrl = repRegex.findAll(manifestXml)
                     .mapNotNull { cleanEscapedUrl(it.groupValues[1]) }
                     .firstOrNull()
+
+                if (videoUrl == null) {
+                    val videoSetBlock = Regex(
+                        """<AdaptationSet[^>]*mimeType=["']video/mp4["'][^>]*>(.*?)</AdaptationSet>""",
+                        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+                    ).find(manifestXml)?.groupValues?.getOrNull(1)
+                    if (videoSetBlock != null) {
+                        val repWithBw = Regex(
+                            """<Representation[^>]*bandwidth=["'](\d+)["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""",
+                            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+                        ).findAll(videoSetBlock)
+                            .mapNotNull { m ->
+                                val bw = m.groupValues[1].toLongOrNull() ?: 0L
+                                val u = cleanEscapedUrl(m.groupValues[2]) ?: return@mapNotNull null
+                                bw to u
+                            }
+                            .sortedByDescending { it.first }
+                            .firstOrNull()?.second
+                        videoUrl = repWithBw ?: Regex("""<BaseURL>([^<]+)</BaseURL>""", RegexOption.IGNORE_CASE)
+                            .find(videoSetBlock)?.groupValues?.getOrNull(1)?.let(::cleanEscapedUrl)
+                    }
+                }
+
                 if (videoUrl != null) {
                     addVideo(videoUrl, "MP4 HD (Muxed Audio)", "HD", pairedAudio = audioUrl)
                 }
@@ -965,13 +1006,31 @@ object MediaPlatformParser {
         )
     }
 
+    fun extractPinterestHlsToMp4Candidates(html: String): List<String> {
+        val normalized = html.replace("""\/""", "/").replace("\\u002F", "/", ignoreCase = true)
+        val hlsRe = Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.m3u8""")
+        val out = mutableListOf<String>()
+        for (m in hlsRe.findAll(normalized)) {
+            val hls = cleanEscapedUrl(m.value) ?: continue
+            val mp4 = hls
+                .replace("/iht/hls/", "/mc/720p/")
+                .replace("/hls/", "/720p/")
+                .replace(Regex("""\.m3u8$""", RegexOption.IGNORE_CASE), ".mp4")
+            if (mp4 != hls) out.add(mp4)
+        }
+        return out.distinct()
+    }
+
     fun parseBridgeMediaJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
         if (root.str("error") != null || root.bool("empty") == true) return null
 
+        val bridgeUa = root.str("userAgent")?.trim()?.takeIf { it.isNotBlank() }
+        val bridgeReferer = root.str("referer")?.trim()?.takeIf { it.isNotBlank() }
+
         val ytPayload = root.obj("ytPlayerResponse")
         if (ytPayload != null) {
-            parseYouTubePlayerObject(ytPayload, sourceUrl)?.let { return it }
+            parseYouTubePlayerObject(ytPayload, sourceUrl, bridgeUa)?.let { return it }
         }
 
         val platform = detectPlatform(sourceUrl)
@@ -986,8 +1045,14 @@ object MediaPlatformParser {
             if (!url.startsWith("http")) return@forEachIndexed
             val label = obj.str("label").orEmpty().ifBlank { "MP4 Video" }
             val type = obj.str("type").orEmpty()
+            val pairedAudio = obj.str("pairedAudioUrl")?.trim()?.takeIf { it.startsWith("http") }
+            val candUa = obj.str("userAgent")?.trim()?.takeIf { it.isNotBlank() } ?: bridgeUa
+            val candRef = obj.str("referer")?.trim()?.takeIf { it.isNotBlank() } ?: bridgeReferer
             val isImage = type == "image"
             val isAudio = type == "audio" || label.contains("Audio", ignoreCase = true)
+            val isWebm = !isImage && !isAudio && (
+                url.contains("mime=video%2Fwebm", true) || url.contains("mime=video/webm", true)
+                )
             options.add(
                 MediaQualityOption(
                     id = "bridge_$idx",
@@ -995,6 +1060,7 @@ object MediaPlatformParser {
                     resolutionLabel = when {
                         isImage -> "IMG"
                         isAudio -> "M4A"
+                        isWebm -> "WEBM"
                         label.contains("HD", true) -> "HD"
                         else -> "MP4"
                     },
@@ -1006,15 +1072,20 @@ object MediaPlatformParser {
                     extension = when {
                         isImage -> "jpg"
                         isAudio -> "m4a"
+                        isWebm -> "webm"
                         else -> "mp4"
                     },
                     mimeType = when {
                         isImage -> "image/jpeg"
                         isAudio -> "audio/mp4"
+                        isWebm -> "video/webm"
                         else -> "video/mp4"
                     },
                     downloadUrl = url,
+                    pairedAudioUrl = pairedAudio,
                     noWatermark = true,
+                    customUserAgent = candUa,
+                    customReferer = candRef,
                 )
             )
         }

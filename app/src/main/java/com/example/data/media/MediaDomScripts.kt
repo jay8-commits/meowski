@@ -134,25 +134,18 @@ object MediaDomScripts {
 
           try {
             var host = (window.location.hostname || '').toLowerCase();
+            var isYouTube = (host.indexOf('youtube.com') !== -1 || host.indexOf('youtu.be') !== -1);
             var title = (document.title || '').trim();
             var ogTitle = document.querySelector('meta[property="og:title"]');
             if (ogTitle && ogTitle.content) title = ogTitle.content.trim();
             var ogImage = document.querySelector('meta[property="og:image"]');
             var thumb = ogImage && ogImage.content ? decodeUrl(ogImage.content) : '';
-
-            // 1. YouTube hydrated player response
-            if ((host.indexOf('youtube.com') !== -1 || host.indexOf('youtu.be') !== -1) && window.ytInitialPlayerResponse) {
-              var pr = window.ytInitialPlayerResponse;
-              if (pr && pr.streamingData && ((pr.streamingData.formats && pr.streamingData.formats.length > 0) || (pr.streamingData.adaptiveFormats && pr.streamingData.adaptiveFormats.length > 0))) {
-                dispatch({ ytPlayerResponse: pr });
-                return;
-              }
-            }
+            var pageOrigin = (window.location.origin && window.location.origin !== 'null') ? (window.location.origin + '/') : '';
 
             var candidates = [];
             var seen = {};
 
-            // 2. Network/XHR-sniffed candidates first (handles blob: MSE players on IG/FB/Threads/TikTok)
+            // 1. Network/XHR-sniffed candidates first (handles PO-token YouTube & blob: MSE players on IG/FB/Threads/TikTok)
             if (Array.isArray(window.__gdSniffed)) {
               window.__gdSniffed.forEach(function(item) {
                 if (item && item.url) {
@@ -161,7 +154,7 @@ object MediaDomScripts {
               });
             }
 
-            // 3. Live DOM <video> and <source> tags
+            // 2. Live DOM <video> and <source> tags
             document.querySelectorAll('video').forEach(function(v) {
               addCandidate(candidates, seen, v.currentSrc || v.src || v.getAttribute('src'), 'MP4 Video', 'video');
               v.querySelectorAll('source').forEach(function(s) {
@@ -169,7 +162,7 @@ object MediaDomScripts {
               });
             });
 
-            // 4. OpenGraph video meta tags
+            // 3. OpenGraph video meta tags
             var ogSelectors = ['meta[property="og:video:secure_url"]', 'meta[property="og:video:url"]', 'meta[property="og:video"]'];
             ogSelectors.forEach(function(sel) {
               var m = document.querySelector(sel);
@@ -178,48 +171,73 @@ object MediaDomScripts {
               }
             });
 
-            // 5. Inline script / HTML patterns (Facebook, Instagram, TikTok, Pinterest, Threads, X)
-            var html = document.documentElement ? document.documentElement.innerHTML : '';
-            var patterns = [
-              { re: /"browser_native_hd_url"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
-              { re: /"playable_url_quality_hd"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
-              { re: /"hd_src_no_ratelimit"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
-              { re: /"hd_src"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
-              { re: /"browser_native_sd_url"\s*:\s*"([^"]+)"/g, label: 'SD Video (No Watermark)', type: 'video' },
-              { re: /"playable_url"\s*:\s*"([^"]+)"/g, label: 'MP4 Video (No Watermark)', type: 'video' },
-              { re: /"sd_src"\s*:\s*"([^"]+)"/g, label: 'SD Video (No Watermark)', type: 'video' },
-              { re: /"video_url"\s*:\s*"([^"]+)"/g, label: 'MP4 Video (No Watermark)', type: 'video' },
-              { re: /"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
-              { re: /"(?:playAddr|downloadAddr)"\s*:\s*"([^"]+)"/g, label: 'TikTok Video (No Watermark)', type: 'video' },
-              { re: /https:\/\/v\d*\.pinimg\.com\/videos\/[^"'\s\\]+\.mp4/g, label: 'Pin Video (MP4)', type: 'video' },
-              { re: /https:\/\/video\.twimg\.com\/[^"'\s\\]+\.mp4[^"'\s\\]*/g, label: 'X Video (MP4)', type: 'video' }
-            ];
+            // 4. Inline script / HTML patterns (Facebook, Instagram, TikTok, Pinterest, Threads, X)
+            if (!isYouTube) {
+              var html = document.documentElement ? document.documentElement.innerHTML : '';
+              var patterns = [
+                { re: /"browser_native_hd_url"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
+                { re: /"playable_url_quality_hd"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
+                { re: /"hd_src_no_ratelimit"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
+                { re: /"hd_src"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
+                { re: /"browser_native_sd_url"\s*:\s*"([^"]+)"/g, label: 'SD Video (No Watermark)', type: 'video' },
+                { re: /"playable_url"\s*:\s*"([^"]+)"/g, label: 'MP4 Video (No Watermark)', type: 'video' },
+                { re: /"sd_src"\s*:\s*"([^"]+)"/g, label: 'SD Video (No Watermark)', type: 'video' },
+                { re: /"video_url"\s*:\s*"([^"]+)"/g, label: 'MP4 Video (No Watermark)', type: 'video' },
+                { re: /"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
+                { re: /"(?:playAddr|downloadAddr)"\s*:\s*"([^"]+)"/g, label: 'TikTok Video (No Watermark)', type: 'video' },
+                { re: /https:\/\/v\d*\.pinimg\.com\/videos\/[^"'\s\\]+\.mp4(?:\?[^"'\s\\]*)?/g, label: 'Pin Video (MP4)', type: 'video' },
+                { re: /https:\/\/video\.twimg\.com\/[^"'\s\\]+\.mp4[^"'\s\\]*/g, label: 'X Video (MP4)', type: 'video' }
+              ];
 
-            patterns.forEach(function(p) {
-              var match;
-              while ((match = p.re.exec(html)) !== null) {
-                var val = match[1] || match[0];
-                addCandidate(candidates, seen, val, p.label, p.type);
-              }
-            });
+              patterns.forEach(function(p) {
+                var match;
+                while ((match = p.re.exec(html)) !== null) {
+                  var val = match[1] || match[0];
+                  addCandidate(candidates, seen, val, p.label, p.type);
+                }
+              });
+            }
 
-            // 6. Auto-click play on <video> if nothing captured yet so MSE/network requests trigger
-            if (candidates.length === 0) {
+            // 5. Auto-play muted video & tap play overlay so MSE / videoplayback fires
+            window.__gdYtTicks = (window.__gdYtTicks || 0) + 1;
+            if (candidates.length === 0 || (isYouTube && window.__gdYtTicks < 4)) {
               var vids = document.querySelectorAll('video');
               for (var k = 0; k < vids.length; k++) {
                 try { vids[k].muted = true; vids[k].play(); } catch (e) {}
               }
+              var playBtn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], .player-control-play-pause-icon');
+              if (playBtn && typeof playBtn.click === 'function') {
+                try { playBtn.click(); } catch (e) {}
+              }
             }
 
-            // Fallback to high-res image for Pinterest / Instagram / Threads photo posts
-            if (candidates.length === 0 && thumb && (host.indexOf('pinterest.') !== -1 || host.indexOf('instagram.com') !== -1 || host.indexOf('threads.') !== -1)) {
+            // 6. On YouTube, wait briefly for BOTH video & audio videoplayback requests before fallback
+            if (isYouTube && window.__gdYtTicks >= 4 && candidates.length === 0 && window.ytInitialPlayerResponse) {
+              var pr = window.ytInitialPlayerResponse;
+              var sd = pr && pr.streamingData;
+              var hasDirectUrl = sd && (
+                (Array.isArray(sd.formats) && sd.formats.some(function(f){ return f && typeof f.url === 'string' && f.url.indexOf('http') === 0; })) ||
+                (Array.isArray(sd.adaptiveFormats) && sd.adaptiveFormats.some(function(f){ return f && typeof f.url === 'string' && f.url.indexOf('http') === 0; }))
+              );
+              if (hasDirectUrl) {
+                dispatch({ ytPlayerResponse: pr, userAgent: navigator.userAgent, referer: pageOrigin });
+                return;
+              }
+            }
+
+            // For non-YouTube or when YouTube already has both video + audio (or enough ticks passed)
+            var readyToDispatch = candidates.length > 0 && (!isYouTube || window.__gdYtTicks >= 3);
+            if (!readyToDispatch && candidates.length === 0 && thumb && (host.indexOf('pinterest.') !== -1 || host.indexOf('instagram.com') !== -1 || host.indexOf('threads.') !== -1)) {
               addCandidate(candidates, seen, thumb, 'Original Image', 'image');
+              readyToDispatch = candidates.length > 0;
             }
 
-            if (candidates.length > 0) {
+            if (readyToDispatch) {
               dispatch({
                 title: title,
                 thumbnailUrl: thumb,
+                userAgent: navigator.userAgent,
+                referer: pageOrigin,
                 candidates: candidates
               });
               return;

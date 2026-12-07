@@ -29,6 +29,7 @@ import com.example.data.media.MediaDomScripts
 import com.example.data.media.MediaPlatformParser
 import com.example.domain.model.MediaPlatform
 import kotlinx.coroutines.delay
+import java.net.URI
 
 private class GizmoMediaJsBridge(
     private val onPayload: (String) -> Unit,
@@ -54,6 +55,7 @@ fun MediaWebExtractorDialog(
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var currentUrl by remember { mutableStateOf(url) }
+    var webViewUa by remember { mutableStateOf("") }
     var pageFinished by remember { mutableStateOf(false) }
     var dispatched by remember { mutableStateOf(false) }
     var lastMainFrameError by remember { mutableStateOf<String?>(null) }
@@ -65,17 +67,66 @@ fun MediaWebExtractorDialog(
     fun escapeJsStr(s: String): String =
         s.replace("\\", "\\\\").replace("'", "\\'")
 
+    fun escapeJsonStr(s: String): String =
+        s.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    fun originOf(u: String): String = runCatching {
+        val uri = URI(u)
+        if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) {
+            "${uri.scheme}://${uri.host}/"
+        } else ""
+    }.getOrDefault("")
+
     fun buildInterceptedFallbackJson(): String? {
         if (interceptedUrls.isEmpty()) return null
-        val itemsJson = interceptedUrls.distinct().mapIndexed { idx, u ->
-            val clean = u.replace("\"", "")
-            val isAudio = clean.contains("mime=audio", true)
-            val label = if (isAudio) "Audio (M4A)" else if (idx == 0) "MP4 HD (No Watermark)" else "MP4 Stream ${idx + 1}"
-            val type = if (isAudio) "audio" else "video"
-            """{"url":"$clean","label":"$label","type":"$type"}"""
-        }.joinToString(",")
-        val safeTitle = "${platform.displayName} Media".replace("\"", "")
-        return """{"title":"$safeTitle","thumbnailUrl":"","candidates":[$itemsJson]}"""
+        val distinct = interceptedUrls.distinct()
+        val mp4Audios = distinct.filter {
+            val low = it.lowercase()
+            low.contains("mime=audio%2fmp4") || low.contains("mime=audio/mp4")
+        }
+        val anyAudios = distinct.filter {
+            val low = it.lowercase()
+            low.contains("mime=audio") || low.endsWith(".m4a") || low.endsWith(".mp3")
+        }
+        val bestAudio = mp4Audios.firstOrNull() ?: anyAudios.firstOrNull()
+
+        val mp4Videos = distinct.filter {
+            val low = it.lowercase()
+            !low.contains("mime=audio") && !low.contains("mime=video/webm") && !low.contains("mime=video%2fwebm")
+        }
+        val webmVideos = distinct.filter {
+            val low = it.lowercase()
+            low.contains("mime=video/webm") || low.contains("mime=video%2fwebm")
+        }
+        val orderedVideos = mp4Videos + webmVideos
+
+        val items = mutableListOf<String>()
+        orderedVideos.forEachIndexed { idx, vUrl ->
+            val clean = escapeJsonStr(vUrl)
+            val isWebm = vUrl.contains("webm", true)
+            val label = when {
+                isWebm -> "WebM Video ${idx + 1}"
+                idx == 0 && bestAudio != null -> "MP4 HD (Muxed Audio)"
+                idx == 0 -> "MP4 HD (No Watermark)"
+                else -> "MP4 Stream ${idx + 1}"
+            }
+            val pairedField = if (!isWebm && bestAudio != null && vUrl.contains("googlevideo.com", true)) {
+                ""","pairedAudioUrl":"${escapeJsonStr(bestAudio)}""""
+            } else ""
+            items.add("""{"url":"$clean","label":"$label","type":"video"$pairedField}""")
+        }
+        anyAudios.forEachIndexed { idx, aUrl ->
+            val clean = escapeJsonStr(aUrl)
+            val label = if (idx == 0) "Audio (M4A)" else "Audio Stream ${idx + 1}"
+            items.add("""{"url":"$clean","label":"$label","type":"audio"}""")
+        }
+
+        if (items.isEmpty()) return null
+        val safeTitle = escapeJsonStr("${platform.displayName} Media")
+        val uaJson = if (webViewUa.isNotBlank()) ""","userAgent":"${escapeJsonStr(webViewUa)}"""" else ""
+        val ref = originOf(webViewRef?.url ?: currentUrl)
+        val refJson = if (ref.isNotBlank()) ""","referer":"${escapeJsonStr(ref)}"""" else ""
+        return """{"title":"$safeTitle","thumbnailUrl":""$uaJson$refJson,"candidates":[${items.joinToString(",")}]}"""
     }
 
     fun handlePayload(payload: String) {
@@ -87,12 +138,16 @@ fun MediaWebExtractorDialog(
             return
         }
         if (MediaPlatformParser.isBridgeEmpty(payload)) {
-            val interceptedFallback = buildInterceptedFallbackJson()
-            if (interceptedFallback != null) {
-                dispatched = true
-                latestOnExtracted(interceptedFallback, webViewRef?.url ?: currentUrl)
-            }
             return
+        }
+        // If YouTube captured adaptive video+audio in interceptedUrls, prefer paired buildInterceptedFallbackJson
+        if (platform == MediaPlatform.YOUTUBE && interceptedUrls.any { it.contains("googlevideo.com", true) }) {
+            val paired = buildInterceptedFallbackJson()
+            if (paired != null) {
+                dispatched = true
+                latestOnExtracted(paired, webViewRef?.url ?: currentUrl)
+                return
+            }
         }
         dispatched = true
         latestOnExtracted(payload, webViewRef?.url ?: currentUrl)
@@ -118,13 +173,15 @@ fun MediaWebExtractorDialog(
 
         if (!isMedia) return
 
-        val normalized = if (lower.contains("googlevideo.com/videoplayback")) {
-            resourceUrl
+        val normalized = when {
+            lower.contains("googlevideo.com/videoplayback") -> resourceUrl
                 .replace(Regex("""&range=[^&]+"""), "")
                 .replace(Regex("""&rn=[^&]+"""), "")
                 .replace(Regex("""&rbuf=[^&]+"""), "")
-        } else {
-            resourceUrl
+            lower.contains("fbcdn.net/v/") -> resourceUrl
+                .replace(Regex("""&bytestart=[^&]+"""), "")
+                .replace(Regex("""&byteend=[^&]+"""), "")
+            else -> resourceUrl
         }
 
         if (!interceptedUrls.contains(normalized)) {
@@ -152,7 +209,7 @@ fun MediaWebExtractorDialog(
                 latestOnError("Could not reach ${platform.displayName} ($lastMainFrameError). Please try again.")
                 return@LaunchedEffect
             }
-            if (elapsed >= 3_750L && interceptedUrls.isNotEmpty()) {
+            if (elapsed >= 5_500L && interceptedUrls.isNotEmpty()) {
                 val fallback = buildInterceptedFallbackJson()
                 if (fallback != null) {
                     dispatched = true
@@ -203,10 +260,12 @@ fun MediaWebExtractorDialog(
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
-                    settings.userAgentString = WebSettings
+                    val configuredUa = WebSettings
                         .getDefaultUserAgent(context)
                         .replace("; wv)", ")")
                         .replace("; wv;", ";")
+                    settings.userAgentString = configuredUa
+                    webViewUa = configuredUa
 
                     addJavascriptInterface(
                         GizmoMediaJsBridge { payload ->

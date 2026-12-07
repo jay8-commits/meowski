@@ -210,9 +210,9 @@ class ExampleUnitTest {
         assertNotNull(igParsed)
         assertEquals("https://cdninstagram.com/1080.mp4", igParsed!!.options[0].downloadUrl)
 
-        // TikTok rehydration JSON
+        // TikTok rehydration JSON with attribute order swapped
         val ttRehyd = """
-            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            <html><body><script type="application/json" id="__UNIVERSAL_DATA_FOR_REHYDRATION__">
             {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"desc":"Dance","author":{"nickname":"Dancer"},"video":{"duration":18,"bitrateInfo":[{"Bitrate":1200000,"GearName":"hd","PlayAddr":{"UrlList":["https://v16.tiktokcdn.com/hd.mp4"]}}]},"music":{"playUrl":"https://sf16.tiktokcdn.com/song.mp3"}}}}}}
             </script></body></html>
         """.trimIndent()
@@ -220,6 +220,42 @@ class ExampleUnitTest {
         assertNotNull(ttRehydParsed)
         assertEquals("https://v16.tiktokcdn.com/hd.mp4", ttRehydParsed!!.options[0].downloadUrl)
         assertEquals("mp3", ttRehydParsed.options.last().extension)
+
+        // Facebook DASH AdaptationSet-level mimeType + bandwidth sorting
+        val fbAdaptHtml = """
+            <html><body><script>{"dash_manifest":"<MPD><AdaptationSet mimeType=\"video\/mp4\"><Representation bandwidth=\"500000\"><BaseURL>https:\/\/fbcdn.net\/sd.mp4<\/BaseURL><\/Representation><Representation bandwidth=\"2500000\"><BaseURL>https:\/\/fbcdn.net\/hd1080.mp4<\/BaseURL><\/Representation><\/AdaptationSet><AdaptationSet mimeType=\"audio\/mp4\"><Representation bandwidth=\"128000\"><BaseURL>https:\/\/fbcdn.net\/aud.mp4<\/BaseURL><\/Representation><\/AdaptationSet><\/MPD>"}</script></body></html>
+        """.trimIndent()
+        val fbAdaptParsed = MediaPlatformParser.parseSocialHtml(fbAdaptHtml, "https://www.facebook.com/reel/888", MediaPlatform.FACEBOOK)
+        assertNotNull(fbAdaptParsed)
+        assertEquals("https://fbcdn.net/hd1080.mp4", fbAdaptParsed!!.options[0].downloadUrl)
+        assertEquals("https://fbcdn.net/aud.mp4", fbAdaptParsed.options[0].pairedAudioUrl)
+
+        // Pinterest HLS -> MP4 fallback candidate derivation
+        val pinHlsHtml = """{"url":"https:\/\/v1.pinimg.com\/videos\/iht\/hls\/12\/34\/clip.m3u8"}"""
+        val pinMp4Candidates = MediaPlatformParser.extractPinterestHlsToMp4Candidates(pinHlsHtml)
+        assertEquals(listOf("https://v1.pinimg.com/videos/mc/720p/12/34/clip.mp4"), pinMp4Candidates)
+
+        // Bridge JSON preserves pairedAudioUrl, userAgent, and referer for WebView-intercepted YouTube
+        val bridgeYtJson = """
+            {
+              "title": "YouTube Media",
+              "userAgent": "Mozilla/5.0 CustomWebView",
+              "referer": "https://m.youtube.com/",
+              "candidates": [
+                {
+                  "url": "https://rr2.googlevideo.com/videoplayback?mime=video%2Fmp4",
+                  "label": "MP4 HD (Muxed Audio)",
+                  "type": "video",
+                  "pairedAudioUrl": "https://rr2.googlevideo.com/videoplayback?mime=audio%2Fmp4"
+                }
+              ]
+            }
+        """.trimIndent()
+        val bridgeYtParsed = MediaPlatformParser.parseBridgeMediaJson(bridgeYtJson, "https://youtu.be/zoU6TnMiUFk")
+        assertNotNull(bridgeYtParsed)
+        assertEquals("Mozilla/5.0 CustomWebView", bridgeYtParsed!!.options[0].customUserAgent)
+        assertEquals("https://m.youtube.com/", bridgeYtParsed.options[0].customReferer)
+        assertEquals("https://rr2.googlevideo.com/videoplayback?mime=audio%2Fmp4", bridgeYtParsed.options[0].pairedAudioUrl)
     }
 
     @Test
