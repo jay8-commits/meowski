@@ -52,11 +52,6 @@
     <string name="action_share_pdf">Share PDF</string>
     <string name="action_save_copy">Save to Downloads</string>
 
-    <string name="verification_title">Loading Shared Conversation</string>
-    <string name="verification_subtitle">Once the conversation finishes loading below, Gizmo Downloader extracts and builds the PDF automatically.</string>
-    <string name="verification_extract_now">Extract Now</string>
-    <string name="verification_cancel">Cancel</string>
-
     <string name="how_to_title">Supported AI Share Links</string>
     <string name="how_to_step_1">1. Open any conversation in ChatGPT, Claude, Gemini, Perplexity, Grok, DeepSeek, Poe, or Copilot and tap Share.</string>
     <string name="how_to_step_2">2. Copy the share link and paste it here (or share directly to Gizmo Downloader).</string>

@@ -68,7 +68,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,9 +113,9 @@ fun HarvesterScreen(
     val qualityPreset by viewModel.qualityPreset.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    val isScraping = state is HarvesterState.Scraping
+    val isScraping = state is HarvesterState.Scraping || state is HarvesterState.NeedsWebScrape
     val isHarvesting = state is HarvesterState.Harvesting
-    val isBusy = isScraping || isHarvesting || state is HarvesterState.NeedsWebScrape
+    val isBusy = isScraping || isHarvesting
 
     LaunchedEffect(state) {
         val err = state as? HarvesterState.Error
@@ -122,11 +125,14 @@ fun HarvesterScreen(
     }
 
     val webState = state as? HarvesterState.NeedsWebScrape
+    var liveScrapedCount by remember(webState?.url) { mutableIntStateOf(0) }
     if (webState != null) {
         HarvesterWebScraperDialog(
             url = webState.url,
             targetCount = webState.targetCount,
             onHarvested = { json, resolved -> viewModel.onWebScrapeFinished(json, resolved) },
+            onProgressUpdate = { liveScrapedCount = it },
+            onError = { msg -> viewModel.onWebScrapeError(msg) },
             onDismiss = { viewModel.cancelWebScrape() },
         )
     }
@@ -487,7 +493,7 @@ fun HarvesterScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.TravelExplore,
-                                    contentDescription = "Auto-scroll browser scrape",
+                                    contentDescription = "Deep auto-scrape",
                                 )
                             }
                         }
@@ -498,7 +504,9 @@ fun HarvesterScreen(
             // Scraping or Batch Harvesting Progress Banner
             item {
                 AnimatedVisibility(
-                    visible = state is HarvesterState.Scraping || state is HarvesterState.Harvesting,
+                    visible = state is HarvesterState.Scraping ||
+                        state is HarvesterState.NeedsWebScrape ||
+                        state is HarvesterState.Harvesting,
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically(),
                 ) {
@@ -520,6 +528,37 @@ fun HarvesterScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(MaterialTheme.shapes.extraSmall),
+                                    )
+                                }
+                                is HarvesterState.NeedsWebScrape -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (liveScrapedCount > 0) {
+                                                "Auto-scraping videos… ($liveScrapedCount found)"
+                                            } else {
+                                                "Deep-scanning page for videos…"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = viewModel::cancelWebScrape,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("harvester_cancel_scrape_button"),
+                                        ) {
+                                            Text(stringResource(R.string.action_cancel))
+                                        }
+                                    }
                                     LinearProgressIndicator(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -593,8 +632,11 @@ fun HarvesterScreen(
                                 )
                             }
                             if (err.canUseWebScraper && validUrl != null) {
-                                TextButton(onClick = { viewModel.startAutoScrape(forceBrowser = true) }) {
-                                    Text("Open Built-in Auto-Scroll Scraper")
+                                TextButton(
+                                    onClick = { viewModel.startAutoScrape(forceBrowser = true) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("Retry Deep Auto-Scrape")
                                 }
                             }
                         }

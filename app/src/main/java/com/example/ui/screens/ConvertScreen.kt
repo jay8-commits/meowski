@@ -158,6 +158,7 @@ fun ConvertScreen(
     }
 
     val isProcessing = conversionState is ConversionState.FetchingPage ||
+        conversionState is ConversionState.NeedsInteractiveVerification ||
         conversionState is ConversionState.ExtractingMessages ||
         conversionState is ConversionState.DownloadingImages ||
         conversionState is ConversionState.RenderingPdf ||
@@ -615,6 +616,7 @@ fun ConvertScreen(
                 ) {
                     val stageLabel = when (val state = conversionState) {
                         is ConversionState.FetchingPage -> stringResource(R.string.stage_fetching)
+                        is ConversionState.NeedsInteractiveVerification -> "Deep-scanning shared conversation…"
                         is ConversionState.ExtractingMessages -> stringResource(R.string.stage_extracting)
                         is ConversionState.DownloadingImages -> stringResource(
                             R.string.stage_images,
@@ -640,11 +642,28 @@ fun ConvertScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = stageLabel,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stageLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (conversionState is ConversionState.NeedsInteractiveVerification) {
+                                    TextButton(
+                                        onClick = viewModel::cancelInteractiveVerification,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("cancel_background_extract_button"),
+                                    ) {
+                                        Text(stringResource(R.string.action_cancel))
+                                    }
+                                }
+                            }
                             val imageProgress = (conversionState as? ConversionState.DownloadingImages)?.let {
                                 if (it.total > 0) it.completed.toFloat() / it.total.toFloat() else null
                             }
@@ -705,9 +724,11 @@ fun ConvertScreen(
                                 if (errorState.canRetryWithBrowser && validUrl != null) {
                                     TextButton(
                                         onClick = viewModel::openInteractiveVerification,
-                                        modifier = Modifier.testTag("retry_browser_button"),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("retry_browser_button"),
                                     ) {
-                                        Text("Open in Built-in Page Loader")
+                                        Text("Retry Deep Extraction")
                                     }
                                 }
                             }

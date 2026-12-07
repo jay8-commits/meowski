@@ -189,6 +189,7 @@ fun DownloaderScreen(
     }
 
     val isBusy = state is MediaDownloadState.Resolving ||
+        state is MediaDownloadState.NeedsWebExtraction ||
         state is MediaDownloadState.Downloading ||
         state is MediaDownloadState.Muxing ||
         state is MediaDownloadState.Saving
@@ -432,7 +433,7 @@ fun DownloaderScreen(
                                 .heightIn(min = 52.dp)
                                 .testTag("media_fetch_button"),
                         ) {
-                            if (state is MediaDownloadState.Resolving) {
+                            if (state is MediaDownloadState.Resolving || state is MediaDownloadState.NeedsWebExtraction) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.5.dp,
                                     color = MaterialTheme.colorScheme.onPrimary,
@@ -450,10 +451,11 @@ fun DownloaderScreen(
                 }
             }
 
-            // Active Download / Muxing Progress
+            // Active Stream Scan / Download / Muxing Progress
             item {
                 AnimatedVisibility(
-                    visible = state is MediaDownloadState.Downloading ||
+                    visible = state is MediaDownloadState.NeedsWebExtraction ||
+                        state is MediaDownloadState.Downloading ||
                         state is MediaDownloadState.Muxing ||
                         state is MediaDownloadState.Saving,
                     enter = fadeIn() + expandVertically(),
@@ -471,6 +473,8 @@ fun DownloaderScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             val titleText = when (val s = state) {
+                                is MediaDownloadState.NeedsWebExtraction ->
+                                    "Scanning ${s.platform.displayName} video streams…"
                                 is MediaDownloadState.Downloading -> {
                                     val dl = formatBytes(s.downloadedBytes)
                                     val tot = if (s.totalBytes > 0L) " / ${formatBytes(s.totalBytes)}" else ""
@@ -480,11 +484,28 @@ fun DownloaderScreen(
                                 is MediaDownloadState.Saving -> "Saving to Gallery & offline archive…"
                                 else -> ""
                             }
-                            Text(
-                                text = titleText,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = titleText,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (state is MediaDownloadState.NeedsWebExtraction) {
+                                    TextButton(
+                                        onClick = viewModel::cancelWebExtractor,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("media_cancel_scan_button"),
+                                    ) {
+                                        Text(stringResource(R.string.action_cancel))
+                                    }
+                                }
+                            }
                             val prog = (state as? MediaDownloadState.Downloading)?.progress
                             if (prog != null) {
                                 LinearProgressIndicator(
@@ -535,8 +556,11 @@ fun DownloaderScreen(
                                 )
                             }
                             if (errState.canRetryWithBrowser && validUrl != null) {
-                                TextButton(onClick = viewModel::openWebExtractor) {
-                                    Text("Open in Built-in Video Detector")
+                                TextButton(
+                                    onClick = viewModel::openWebExtractor,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("Retry Deep Scan")
                                 }
                             }
                         }

@@ -201,6 +201,13 @@ class HarvesterViewModel(
         )
     }
 
+    fun onWebScrapeError(message: String) {
+        _state.value = HarvesterState.Error(
+            message = message,
+            canUseWebScraper = true,
+        )
+    }
+
     fun cancelWebScrape() {
         _state.value = HarvesterState.Idle
     }

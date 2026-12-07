@@ -3,55 +3,26 @@ package com.example.ui.components
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.example.R
 import com.example.data.parser.ChatGptShareParser
 import kotlinx.coroutines.delay
 
@@ -64,23 +35,24 @@ private class ThreadPressJsBridge(
     }
 }
 
+/**
+ * Runs an invisible, headless-sized WebView in the background to render JS-gated
+ * AI conversation share pages and extract messages automatically—without popping up
+ * a raw webpage or requiring an "Extract Now" button tap.
+ */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebVerificationSheet(
     url: String,
     onExtractedJson: (json: String, resolvedUrl: String?) -> Unit,
     onError: (String) -> Unit,
-    onDismiss: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onDismiss: () -> Unit = {},
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var currentUrl by remember { mutableStateOf(url) }
-    var loadProgress by remember { mutableIntStateOf(0) }
     var pageFinished by remember { mutableStateOf(false) }
     var hasDispatchedExtraction by remember { mutableStateOf(false) }
-    var lastTriggerWasManual by remember { mutableStateOf(false) }
-    var statusText by remember {
-        mutableStateOf("Loading shared conversation…")
-    }
+    var lastMainFrameError by remember { mutableStateOf<String?>(null) }
 
     val latestOnExtracted by rememberUpdatedState(onExtractedJson)
     val latestOnError by rememberUpdatedState(onError)
@@ -95,11 +67,7 @@ fun WebVerificationSheet(
             return
         }
 
-        val debugInfo = ChatGptShareParser.extractBridgeDebug(payload)
-        if (debugInfo != null) {
-            if (lastTriggerWasManual) {
-                statusText = "Waiting for messages to render ($debugInfo)…"
-            }
+        if (ChatGptShareParser.extractBridgeDebug(payload) != null) {
             return
         }
 
@@ -108,213 +76,117 @@ fun WebVerificationSheet(
         latestOnExtracted(payload, activeUrl)
     }
 
-    fun triggerExtraction(view: WebView?, manualTrigger: Boolean) {
+    fun triggerExtraction(view: WebView?) {
         if (view == null || hasDispatchedExtraction) return
-        lastTriggerWasManual = manualTrigger
-        if (manualTrigger) {
-            statusText = "Extracting conversation…"
-        }
         view.evaluateJavascript(ChatGptShareParser.DOM_ASYNC_EXTRACTION_JS, null)
     }
 
     LaunchedEffect(url) {
         var elapsedMs = 0L
-        while (!hasDispatchedExtraction) {
-            delay(1100L)
-            elapsedMs += 1100L
-            if (pageFinished || elapsedMs >= 3300L) {
-                triggerExtraction(webViewRef, manualTrigger = false)
+        while (!hasDispatchedExtraction && elapsedMs < 15_000L) {
+            delay(850L)
+            elapsedMs += 850L
+            if (elapsedMs >= 6_000L && !pageFinished && lastMainFrameError != null) {
+                hasDispatchedExtraction = true
+                latestOnError("Could not load shared link ($lastMainFrameError). Check your connection and try again.")
+                return@LaunchedEffect
             }
+            if (pageFinished || elapsedMs >= 2_500L) {
+                triggerExtraction(webViewRef)
+            }
+        }
+        if (!hasDispatchedExtraction) {
+            hasDispatchedExtraction = true
+            latestOnError("Could not extract messages automatically. Make sure the shared link is public and try again.")
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            webViewRef?.stopLoading()
             webViewRef?.removeJavascriptInterface("ThreadPressBridge")
             webViewRef?.destroy()
             webViewRef = null
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false,
-        ),
+    Box(
+        modifier = Modifier
+            .size(0.dp)
+            .clipToBounds(),
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.verification_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = { webViewRef?.reload() },
-                        modifier = Modifier.testTag("verification_reload_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Reload page",
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("verification_close_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.verification_cancel),
-                        )
-                    }
-                }
+        AndroidView(
+            modifier = Modifier.requiredSize(390.dp, 780.dp),
+            factory = { context ->
+                WebView(context).apply {
+                    val cookieManager = CookieManager.getInstance()
+                    cookieManager.setAcceptCookie(true)
+                    cookieManager.setAcceptThirdPartyCookies(this, true)
 
-                if (loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadsImagesAutomatically = false
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.setSupportMultipleWindows(false)
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    settings.userAgentString = WebSettings
+                        .getDefaultUserAgent(context)
+                        .replace("; wv)", ")")
+                        .replace("; wv;", ";")
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { context ->
-                            WebView(context).apply {
-                                val cookieManager = CookieManager.getInstance()
-                                cookieManager.setAcceptCookie(true)
-                                cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.loadsImagesAutomatically = true
-                                settings.javaScriptCanOpenWindowsAutomatically = false
-                                settings.setSupportMultipleWindows(false)
-                                settings.loadWithOverviewMode = true
-                                settings.useWideViewPort = true
-                                settings.userAgentString = WebSettings
-                                    .getDefaultUserAgent(context)
-                                    .replace("; wv)", ")")
-                                    .replace("; wv;", ";")
-
-                                addJavascriptInterface(
-                                    ThreadPressJsBridge { payload ->
-                                        post { handleBridgePayload(payload) }
-                                    },
-                                    "ThreadPressBridge",
-                                )
-
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        loadProgress = newProgress
-                                    }
-                                }
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?,
-                                    ): Boolean {
-                                        val scheme = request?.url?.scheme?.lowercase()
-                                        return scheme != "http" && scheme != "https"
-                                    }
-
-                                    override fun doUpdateVisitedHistory(
-                                        view: WebView?,
-                                        url: String?,
-                                        isReload: Boolean,
-                                    ) {
-                                        super.doUpdateVisitedHistory(view, url, isReload)
-                                        if (!url.isNullOrBlank()) {
-                                            currentUrl = url
-                                        }
-                                    }
-
-                                    override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                                        super.onPageFinished(view, loadedUrl)
-                                        if (!loadedUrl.isNullOrBlank()) {
-                                            currentUrl = loadedUrl
-                                        }
-                                        pageFinished = true
-                                        CookieManager.getInstance().flush()
-                                        statusText = "Extracting conversation automatically…"
-                                        triggerExtraction(view, manualTrigger = false)
-                                    }
-
-                                    override fun onReceivedError(
-                                        view: WebView?,
-                                        request: WebResourceRequest?,
-                                        error: WebResourceError?,
-                                    ) {
-                                        super.onReceivedError(view, request, error)
-                                        if (request?.isForMainFrame == true) {
-                                            statusText = "Page load issue: ${error?.description ?: "Network error"}"
-                                        }
-                                    }
-                                }
-                                loadUrl(url)
-                                webViewRef = this
-                            }
+                    addJavascriptInterface(
+                        ThreadPressJsBridge { payload ->
+                            post { handleBridgePayload(payload) }
                         },
+                        "ThreadPressBridge",
                     )
-                }
 
-                Surface(
-                    tonalElevation = 2.dp,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.verification_cancel))
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            val scheme = request?.url?.scheme?.lowercase()
+                            return scheme != "http" && scheme != "https"
                         }
-                        Button(
-                            onClick = { triggerExtraction(webViewRef, manualTrigger = true) },
-                            modifier = Modifier.testTag("verification_extract_now_button"),
+
+                        override fun doUpdateVisitedHistory(
+                            view: WebView?,
+                            url: String?,
+                            isReload: Boolean,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DownloadDone,
-                                contentDescription = null,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.verification_extract_now))
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            if (!url.isNullOrBlank()) {
+                                currentUrl = url
+                            }
+                        }
+
+                        override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                            super.onPageFinished(view, loadedUrl)
+                            if (!loadedUrl.isNullOrBlank()) {
+                                currentUrl = loadedUrl
+                            }
+                            pageFinished = true
+                            CookieManager.getInstance().flush()
+                            triggerExtraction(view)
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            super.onReceivedError(view, request, error)
+                            if (request?.isForMainFrame == true) {
+                                lastMainFrameError = error?.description?.toString()
+                            }
                         }
                     }
+                    loadUrl(url)
+                    webViewRef = this
                 }
-            }
-        }
+            },
+        )
     }
 }
