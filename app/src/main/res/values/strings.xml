@@ -1,9 +1,16 @@
 <resources>
-    <string name="app_name">ThreadPress</string>
+    <string name="app_name">Gizmo Downloader</string>
     <string name="tagline_editorial">Archival Edition · AI Chat to PDF</string>
     <string name="nav_convert">AI to PDF</string>
-    <string name="nav_media">Media Saver</string>
-    <string name="nav_library">PDF Library</string>
+    <string name="nav_media">Downloader</string>
+    <string name="nav_harvester">Harvester</string>
+    <string name="nav_library">Library</string>
+
+    <string name="harvester_tagline">Auto-Scrape · Batch Queue</string>
+    <string name="harvester_hero_title">Auto-scrape &amp; bulk harvest videos.</string>
+    <string name="harvester_url_label">Profile, playlist, subreddit, or page URL</string>
+    <string name="harvester_url_placeholder">Paste YouTube channel, TikTok profile, Reddit, Pinterest, or web link…</string>
+    <string name="harvester_action_scrape">Auto-Scrape Videos</string>
 
     <string name="media_tagline">No Watermark · MP4 / Audio / HD</string>
     <string name="media_hero_title">Download videos &amp; audio without watermarks.</string>
@@ -39,21 +46,21 @@
     <string name="stage_saving">Saving to Downloads and offline archive…</string>
 
     <string name="conversion_complete_title">PDF Ready Offline</string>
-    <string name="conversion_saved_downloads">Saved to Downloads/ThreadPress</string>
+    <string name="conversion_saved_downloads">Saved to Downloads/GizmoDownloader</string>
     <string name="conversion_saved_in_app">Saved to Offline Library</string>
     <string name="action_read_offline">Read Offline</string>
     <string name="action_share_pdf">Share PDF</string>
     <string name="action_save_copy">Save to Downloads</string>
 
     <string name="verification_title">Loading Shared Conversation</string>
-    <string name="verification_subtitle">Once the conversation finishes loading below, ThreadPress extracts and builds the PDF automatically.</string>
+    <string name="verification_subtitle">Once the conversation finishes loading below, Gizmo Downloader extracts and builds the PDF automatically.</string>
     <string name="verification_extract_now">Extract Now</string>
     <string name="verification_cancel">Cancel</string>
 
     <string name="how_to_title">Supported AI Share Links</string>
     <string name="how_to_step_1">1. Open any conversation in ChatGPT, Claude, Gemini, Perplexity, Grok, DeepSeek, Poe, or Copilot and tap Share.</string>
-    <string name="how_to_step_2">2. Copy the share link and paste it here (or share directly to ThreadPress).</string>
-    <string name="how_to_step_3">3. ThreadPress auto-converts the chat—with timestamps and images—into an offline PDF.</string>
+    <string name="how_to_step_2">2. Copy the share link and paste it here (or share directly to Gizmo Downloader).</string>
+    <string name="how_to_step_3">3. Gizmo Downloader auto-converts the chat—with timestamps and images—into an offline PDF.</string>
 
     <string name="library_title">Offline Library</string>
     <string name="library_subtitle">All converted transcripts stored locally on this device</string>
@@ -69,7 +76,7 @@
     <string name="reader_back_desc">Navigate back</string>
     <string name="action_delete_pdf">Delete PDF</string>
     <string name="delete_confirm_title">Remove from Offline Library?</string>
-    <string name="delete_confirm_message">This removes the local offline copy of \"%1$s\" from ThreadPress. Any copy already exported to Downloads remains untouched.</string>
+    <string name="delete_confirm_message">This removes the local offline copy of \"%1$s\" from Gizmo Downloader. Any copy already exported to Downloads remains untouched.</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
 </resources>

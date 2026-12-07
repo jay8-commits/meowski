@@ -22,10 +22,10 @@ import java.io.File
 class ExampleRobolectricTest {
 
     @Test
-    fun `read ThreadPress app name from context`() {
+    fun `read Gizmo Downloader app name from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("ThreadPress", appName)
+        assertEquals("Gizmo Downloader", appName)
     }
 
     @Test

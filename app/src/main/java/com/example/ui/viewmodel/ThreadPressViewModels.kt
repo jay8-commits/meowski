@@ -343,6 +343,9 @@ class ThreadPressViewModelFactory(application: Application) : ViewModelProvider.
     private val mediaService by lazy {
         com.example.data.media.MediaDownloaderService(appContext, database.downloadedMediaDao())
     }
+    private val harvesterService by lazy {
+        com.example.data.media.VideoHarvesterService(mediaService)
+    }
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -353,6 +356,8 @@ class ThreadPressViewModelFactory(application: Application) : ViewModelProvider.
                 LibraryViewModel(repository) as T
             modelClass.isAssignableFrom(DownloaderViewModel::class.java) ->
                 DownloaderViewModel(mediaService, database.downloadedMediaDao()) as T
+            modelClass.isAssignableFrom(HarvesterViewModel::class.java) ->
+                HarvesterViewModel(harvesterService) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

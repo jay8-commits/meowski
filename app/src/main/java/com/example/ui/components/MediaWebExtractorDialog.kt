@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -39,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,7 +59,7 @@ import com.example.data.media.MediaPlatformParser
 import com.example.domain.model.MediaPlatform
 import kotlinx.coroutines.delay
 
-private class ThreadPressMediaJsBridge(
+private class GizmoMediaJsBridge(
     private val onPayload: (String) -> Unit,
 ) {
     @JavascriptInterface
@@ -84,9 +86,26 @@ fun MediaWebExtractorDialog(
     var statusText by remember {
         mutableStateOf("Loading ${platform.displayName} page to locate video stream…")
     }
+    val interceptedUrls = remember { mutableStateListOf<String>() }
 
     val latestOnExtracted by rememberUpdatedState(onExtracted)
     val latestOnError by rememberUpdatedState(onError)
+
+    fun escapeJsStr(s: String): String =
+        s.replace("\\", "\\\\").replace("'", "\\'")
+
+    fun buildInterceptedFallbackJson(): String? {
+        if (interceptedUrls.isEmpty()) return null
+        val itemsJson = interceptedUrls.distinct().mapIndexed { idx, u ->
+            val clean = u.replace("\"", "")
+            val isAudio = clean.contains("mime=audio", true)
+            val label = if (isAudio) "Audio (M4A)" else if (idx == 0) "MP4 HD (No Watermark)" else "MP4 Stream ${idx + 1}"
+            val type = if (isAudio) "audio" else "video"
+            """{"url":"$clean","label":"$label","type":"$type"}"""
+        }.joinToString(",")
+        val safeTitle = "${platform.displayName} Media".replace("\"", "")
+        return """{"title":"$safeTitle","thumbnailUrl":"","candidates":[$itemsJson]}"""
+    }
 
     fun handlePayload(payload: String) {
         if (dispatched || payload.isBlank()) return
@@ -97,8 +116,14 @@ fun MediaWebExtractorDialog(
             return
         }
         if (MediaPlatformParser.isBridgeEmpty(payload)) {
+            val interceptedFallback = buildInterceptedFallbackJson()
+            if (interceptedFallback != null) {
+                dispatched = true
+                latestOnExtracted(interceptedFallback, webViewRef?.url ?: currentUrl)
+                return
+            }
             if (lastManual) {
-                statusText = "Waiting for video to start playing or finish loading…"
+                statusText = "Waiting for video to play or finish loading…"
             }
             return
         }
@@ -109,16 +134,55 @@ fun MediaWebExtractorDialog(
     fun triggerExtraction(view: WebView?, manual: Boolean) {
         if (view == null || dispatched) return
         lastManual = manual
-        if (manual) statusText = "Scanning page for video/audio…"
+        if (manual) statusText = "Scanning page & network streams…"
         view.evaluateJavascript(MediaDomScripts.MEDIA_DOM_EXTRACTION_JS, null)
+    }
+
+    fun recordResourceIfMedia(view: WebView?, resourceUrl: String?) {
+        if (resourceUrl.isNullOrBlank()) return
+        val lower = resourceUrl.lowercase()
+        val isMedia = (
+            lower.contains(".mp4") ||
+                lower.contains("fbcdn.net/v/") ||
+                lower.contains("cdninstagram.com/v/") ||
+                lower.contains("video.twimg.com/") ||
+                lower.contains("tiktokcdn") ||
+                lower.contains("pinimg.com/videos/") ||
+                lower.contains("googlevideo.com/videoplayback")
+            ) && !lower.contains(".m3u8") && !lower.contains(".jpg") && !lower.contains(".png") && !lower.contains(".webp")
+
+        if (!isMedia) return
+
+        val normalized = if (lower.contains("googlevideo.com/videoplayback")) {
+            resourceUrl
+                .replace(Regex("""&range=[^&]+"""), "")
+                .replace(Regex("""&rn=[^&]+"""), "")
+                .replace(Regex("""&rbuf=[^&]+"""), "")
+        } else {
+            resourceUrl
+        }
+
+        if (!interceptedUrls.contains(normalized)) {
+            interceptedUrls.add(normalized)
+            val safeJsUrl = escapeJsStr(normalized)
+            val isAudio = lower.contains("mime=audio")
+            val label = if (isAudio) "Audio (M4A)" else "MP4 HD (No Watermark)"
+            val type = if (isAudio) "audio" else "video"
+            view?.post {
+                view.evaluateJavascript(
+                    "window.__gdPushSniffed && window.__gdPushSniffed('$safeJsUrl', '$label', '$type');",
+                    null,
+                )
+            }
+        }
     }
 
     LaunchedEffect(url) {
         var elapsed = 0L
         while (!dispatched) {
-            delay(700L)
-            elapsed += 700L
-            if (pageFinished || elapsed >= 2100L) {
+            delay(750L)
+            elapsed += 750L
+            if (pageFinished || elapsed >= 2200L) {
                 triggerExtraction(webViewRef, manual = false)
             }
         }
@@ -211,7 +275,7 @@ fun MediaWebExtractorDialog(
                                     .replace("; wv;", ";")
 
                                 addJavascriptInterface(
-                                    ThreadPressMediaJsBridge { payload ->
+                                    GizmoMediaJsBridge { payload ->
                                         post { handlePayload(payload) }
                                     },
                                     "ThreadPressMediaBridge",
@@ -231,11 +295,22 @@ fun MediaWebExtractorDialog(
                                         return scheme != "http" && scheme != "https"
                                     }
 
+                                    override fun onPageStarted(view: WebView?, startedUrl: String?, favicon: Bitmap?) {
+                                        super.onPageStarted(view, startedUrl, favicon)
+                                        view?.evaluateJavascript(MediaDomScripts.MEDIA_EARLY_HOOK_JS, null)
+                                    }
+
+                                    override fun onLoadResource(view: WebView?, resourceUrl: String?) {
+                                        super.onLoadResource(view, resourceUrl)
+                                        recordResourceIfMedia(view, resourceUrl)
+                                    }
+
                                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                                         super.onPageFinished(view, loadedUrl)
                                         if (!loadedUrl.isNullOrBlank()) currentUrl = loadedUrl
                                         pageFinished = true
                                         CookieManager.getInstance().flush()
+                                        view?.evaluateJavascript(MediaDomScripts.MEDIA_EARLY_HOOK_JS, null)
                                         statusText = "Checking for playable video/audio streams…"
                                         triggerExtraction(view, manual = false)
                                     }

@@ -126,7 +126,7 @@ fun LibraryScreen(
         viewModel.reExportToDownloads(entity) { result ->
             when (result) {
                 is DownloadExportResult.SavedToDownloads -> {
-                    scope.launch { snackbarHostState.showSnackbar("Saved copy to Downloads/ThreadPress.") }
+                    scope.launch { snackbarHostState.showSnackbar("Saved copy to Downloads/GizmoDownloader.") }
                 }
                 is DownloadExportResult.RequiresSafSave -> {
                     pendingSafExport = entity

@@ -33,6 +33,8 @@ data class MediaQualityOption(
     val pairedAudioUrl: String? = null,
     val sizeBytes: Long = 0L,
     val noWatermark: Boolean = true,
+    val customUserAgent: String? = null,
+    val customReferer: String? = null,
 )
 
 data class ResolvedMediaInfo(

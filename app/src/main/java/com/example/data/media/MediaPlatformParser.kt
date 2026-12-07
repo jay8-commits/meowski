@@ -27,7 +27,12 @@ object MediaPlatformParser {
     }
 
     private val mediaUrlRegex = Regex(
-        """https?://(?:[\w\-]+\.)?(?:youtube\.com|youtu\.be|music\.youtube\.com|tiktok\.com|facebook\.com|fb\.watch|fb\.com|instagram\.com|instagr\.am|pinterest\.[a-z.]+|pin\.it|x\.com|twitter\.com|reddit\.com|redd\.it|v\.redd\.it|threads\.net|threads\.com|vimeo\.com|streamable\.com)/[^\s"'<>]+""",
+        """https?://(?:[\w\-]+\.)?(?:youtube\.com|youtu\.be|music\.youtube\.com|tiktok\.com|facebook\.com|fb\.watch|fb\.com|instagram\.com|instagr\.am|ddinstagram\.com|kkinstagram\.com|pinterest\.[a-z.]+|pin\.it|x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|reddit\.com|redd\.it|v\.redd\.it|threads\.net|threads\.com|vimeo\.com|streamable\.com)/[^\s"'<>]+""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val directMediaFileRegex = Regex(
+        """https?://[^\s"'<>]+\.(?:mp4|m4v|webm|mov|m4a|mp3)(?:\?[^\s"'<>]*)?""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -36,21 +41,23 @@ object MediaPlatformParser {
     )
 
     private val xStatusRegex = Regex(
-        """https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/([^/]+)/status/(\d+)""",
+        """https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)/([^/]+)/status/(\d+)""",
         RegexOption.IGNORE_CASE,
     )
 
     private val igShortcodeRegex = Regex(
-        """instagram\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)""",
+        """(?:instagram\.com|ddinstagram\.com|kkinstagram\.com)/(?:[^/]+/)?(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)""",
         RegexOption.IGNORE_CASE,
     )
 
     fun extractMediaUrl(rawInput: String): String? {
         val trimmed = rawInput.trim()
-        val match = mediaUrlRegex.find(trimmed) ?: return null
+        val match = mediaUrlRegex.find(trimmed) ?: directMediaFileRegex.find(trimmed) ?: return null
         val cleaned = match.value.trimEnd('.', ',', ')', ']', '"', '\'', '>')
-        // Avoid capturing Grok AI share links meant for AI-to-PDF
+        // Avoid capturing AI share links meant for AI-to-PDF
         if (cleaned.contains("/i/grok/share/", ignoreCase = true)) return null
+        if (cleaned.contains("chatgpt.com/share", ignoreCase = true)) return null
+        if (cleaned.contains("claude.ai/share", ignoreCase = true)) return null
         return cleaned
     }
 
@@ -60,10 +67,12 @@ object MediaPlatformParser {
             lower.contains("youtube.com") || lower.contains("youtu.be") -> MediaPlatform.YOUTUBE
             lower.contains("tiktok.com") -> MediaPlatform.TIKTOK
             lower.contains("facebook.com") || lower.contains("fb.watch") || lower.contains("fb.com") -> MediaPlatform.FACEBOOK
-            lower.contains("instagram.com") || lower.contains("instagr.am") -> MediaPlatform.INSTAGRAM
+            lower.contains("instagram.com") || lower.contains("instagr.am") ||
+                lower.contains("ddinstagram.com") || lower.contains("kkinstagram.com") -> MediaPlatform.INSTAGRAM
             lower.contains("pinterest.") || lower.contains("pin.it") -> MediaPlatform.PINTEREST
-            lower.contains("x.com") || lower.contains("twitter.com") -> MediaPlatform.TWITTER_X
-            lower.contains("reddit.com") || lower.contains("redd.it") -> MediaPlatform.REDDIT
+            lower.contains("x.com") || lower.contains("twitter.com") ||
+                lower.contains("fxtwitter.com") || lower.contains("vxtwitter.com") || lower.contains("fixupx.com") -> MediaPlatform.TWITTER_X
+            lower.contains("reddit.com") || lower.contains("redd.it") || lower.contains("v.redd.it") -> MediaPlatform.REDDIT
             lower.contains("threads.net") || lower.contains("threads.com") -> MediaPlatform.THREADS
             lower.contains("vimeo.com") -> MediaPlatform.VIMEO
             lower.contains("streamable.com") -> MediaPlatform.STREAMABLE
@@ -82,12 +91,28 @@ object MediaPlatformParser {
     fun extractInstagramShortcode(url: String): String? =
         igShortcodeRegex.find(url)?.groupValues?.getOrNull(1)
 
-    fun parseYouTubePlayerJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
+    fun parseYouTubePlayerJson(
+        json: String,
+        sourceUrl: String,
+        clientUserAgent: String? = null,
+    ): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
-        return parseYouTubePlayerObject(root, sourceUrl)
+        return parseYouTubePlayerObject(root, sourceUrl, clientUserAgent)
     }
 
-    private fun parseYouTubePlayerObject(root: JsonVal.Obj, sourceUrl: String): ResolvedMediaInfo? {
+    private fun parseYouTubePlayerObject(
+        root: JsonVal.Obj,
+        sourceUrl: String,
+        clientUserAgent: String? = null,
+    ): ResolvedMediaInfo? {
+        val status = root.obj("playabilityStatus")?.str("status").orEmpty()
+        if (status.equals("LOGIN_REQUIRED", ignoreCase = true) ||
+            status.equals("ERROR", ignoreCase = true) ||
+            status.equals("UNPLAYABLE", ignoreCase = true)
+        ) {
+            return null
+        }
+
         val details = root.obj("videoDetails") ?: return null
         val streaming = root.obj("streamingData") ?: return null
         val title = details.str("title").orEmpty().ifBlank { "YouTube Video" }
@@ -122,6 +147,7 @@ object MediaPlatformParser {
                         downloadUrl = directUrl,
                         sizeBytes = size,
                         noWatermark = true,
+                        customUserAgent = clientUserAgent,
                     )
                 )
             }
@@ -160,6 +186,7 @@ object MediaPlatformParser {
                             downloadUrl = directUrl,
                             sizeBytes = size,
                             noWatermark = true,
+                            customUserAgent = clientUserAgent,
                         )
                     )
                 }
@@ -178,7 +205,7 @@ object MediaPlatformParser {
 
             for (fmt in adaptiveVideos) {
                 val height = fmt.num("height")?.toInt() ?: continue
-                if (height < 360) continue
+                if (height < 240) continue
                 val qLabel = fmt.str("qualityLabel").orEmpty().ifBlank { "${height}p" }
                 val id = "yt_hd_${height}p"
                 if (options.any { it.resolutionLabel == qLabel }) continue
@@ -196,13 +223,13 @@ object MediaPlatformParser {
                             pairedAudioUrl = bestAudioUrl,
                             sizeBytes = if (vSize > 0) vSize + bestAudioSize else 0L,
                             noWatermark = true,
+                            customUserAgent = clientUserAgent,
                         )
                     )
                 }
             }
         }
 
-        // Sort highest resolution MP4 first, then Audio options
         val videoList = options.filter { it.formatType == MediaFormatType.MP4_VIDEO }
             .sortedByDescending { parseResolutionNumber(it.resolutionLabel) }
         val sortedAudio = audioOptions.sortedByDescending { parseResolutionNumber(it.resolutionLabel) }.take(2)
@@ -232,15 +259,18 @@ object MediaPlatformParser {
             return if (u.startsWith("/")) "https://www.tikwm.com$u" else u
         }
 
+        fun refererFor(u: String): String =
+            if (u.contains("tikwm.com", ignoreCase = true)) "https://www.tikwm.com/" else "https://www.tiktok.com/"
+
         val title = data.str("title").orEmpty().trim().ifBlank { "TikTok Video" }
         val author = data.obj("author")?.str("nickname").orEmpty().trim()
-        val thumb = absUrl(data.str("cover"))
+        val thumb = absUrl(data.str("cover").orEmpty().ifBlank { data.str("origin_cover") })
         val duration = data.num("duration")?.toInt() ?: 0
 
         val options = mutableListOf<MediaQualityOption>()
         val hdUrl = absUrl(data.str("hdplay"))
         val sdUrl = absUrl(data.str("play"))
-        val musicUrl = absUrl(data.str("music"))
+        val musicUrl = absUrl(data.str("music").orEmpty().ifBlank { data.obj("music_info")?.str("play") })
         val hdSize = data.num("hd_size")?.toLong() ?: 0L
         val sdSize = data.num("size")?.toLong() ?: 0L
 
@@ -256,6 +286,7 @@ object MediaPlatformParser {
                     downloadUrl = hdUrl,
                     sizeBytes = hdSize,
                     noWatermark = true,
+                    customReferer = refererFor(hdUrl),
                 )
             )
         }
@@ -271,6 +302,7 @@ object MediaPlatformParser {
                     downloadUrl = sdUrl,
                     sizeBytes = sdSize,
                     noWatermark = true,
+                    customReferer = refererFor(sdUrl),
                 )
             )
         }
@@ -303,6 +335,7 @@ object MediaPlatformParser {
                     mimeType = "audio/mpeg",
                     downloadUrl = musicUrl,
                     noWatermark = true,
+                    customReferer = refererFor(musicUrl),
                 )
             )
         }
@@ -319,26 +352,148 @@ object MediaPlatformParser {
         )
     }
 
+    fun parseTikTokRehydrationHtml(html: String, sourceUrl: String): ResolvedMediaInfo? {
+        val marker = """<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">"""
+        val start = html.indexOf(marker)
+        if (start >= 0) {
+            val end = html.indexOf("</script>", start + marker.length)
+            if (end > start) {
+                val rawJson = html.substring(start + marker.length, end).trim()
+                val root = parseJsonObject(rawJson)
+                val defaultScope = root?.obj("__DEFAULT_SCOPE__")
+                val itemStruct = defaultScope?.obj("webapp.video-detail")?.obj("itemInfo")?.obj("itemStruct")
+                if (itemStruct != null) {
+                    val title = itemStruct.str("desc").orEmpty().trim().ifBlank { "TikTok Video" }
+                    val author = itemStruct.obj("author")?.str("nickname").orEmpty()
+                    val video = itemStruct.obj("video")
+                    val thumb = cleanEscapedUrl(video?.str("cover")).orEmpty()
+                    val duration = video?.num("duration")?.toInt() ?: 0
+                    val options = mutableListOf<MediaQualityOption>()
+                    val seen = mutableSetOf<String>()
+
+                    val bitrateInfo = video?.arr("bitrateInfo")?.list.orEmpty()
+                        .mapNotNull { it as? JsonVal.Obj }
+                        .sortedByDescending { it.num("Bitrate") ?: 0.0 }
+                    for ((idx, br) in bitrateInfo.withIndex()) {
+                        val playAddr = br.obj("PlayAddr") ?: continue
+                        val url = (playAddr.arr("UrlList")?.list?.firstOrNull() as? JsonVal.Str)?.value
+                            ?.let(::cleanEscapedUrl) ?: continue
+                        if (seen.add(url)) {
+                            val quality = br.str("GearName").orEmpty().ifBlank { if (idx == 0) "HD" else "SD" }
+                            options.add(
+                                MediaQualityOption(
+                                    id = "tt_rehyd_$idx",
+                                    label = if (idx == 0) "MP4 HD (No Watermark)" else "MP4 $quality (No Watermark)",
+                                    resolutionLabel = if (idx == 0) "HD" else "SD",
+                                    formatType = MediaFormatType.MP4_VIDEO,
+                                    extension = "mp4",
+                                    mimeType = "video/mp4",
+                                    downloadUrl = url,
+                                    noWatermark = true,
+                                    customReferer = "https://www.tiktok.com/",
+                                )
+                            )
+                        }
+                    }
+
+                    val directPlay = cleanEscapedUrl(video?.str("playAddr"))
+                    if (directPlay != null && seen.add(directPlay)) {
+                        options.add(
+                            MediaQualityOption(
+                                id = "tt_rehyd_play",
+                                label = "MP4 Video (No Watermark)",
+                                resolutionLabel = "MP4",
+                                formatType = MediaFormatType.MP4_VIDEO,
+                                extension = "mp4",
+                                mimeType = "video/mp4",
+                                downloadUrl = directPlay,
+                                noWatermark = true,
+                                customReferer = "https://www.tiktok.com/",
+                            )
+                        )
+                    }
+
+                    val musicUrl = cleanEscapedUrl(itemStruct.obj("music")?.str("playUrl"))
+                    if (musicUrl != null && seen.add(musicUrl)) {
+                        options.add(
+                            MediaQualityOption(
+                                id = "tt_rehyd_mp3",
+                                label = "Audio · MP3",
+                                resolutionLabel = "MP3",
+                                formatType = MediaFormatType.AUDIO,
+                                extension = "mp3",
+                                mimeType = "audio/mpeg",
+                                downloadUrl = musicUrl,
+                                noWatermark = true,
+                                customReferer = "https://www.tiktok.com/",
+                            )
+                        )
+                    }
+
+                    val imagePost = itemStruct.obj("imagePost")?.arr("images")?.list.orEmpty()
+                    imagePost.forEachIndexed { idx, imgItem ->
+                        val imgUrl = (imgItem as? JsonVal.Obj)?.obj("imageURL")?.arr("urlList")?.list
+                            ?.firstOrNull()?.let { (it as? JsonVal.Str)?.value }?.let(::cleanEscapedUrl)
+                        if (imgUrl != null && seen.add(imgUrl)) {
+                            options.add(
+                                MediaQualityOption(
+                                    id = "tt_rehyd_img_$idx",
+                                    label = "Photo ${idx + 1} (No Watermark)",
+                                    resolutionLabel = "JPG",
+                                    formatType = MediaFormatType.IMAGE,
+                                    extension = "jpg",
+                                    mimeType = "image/jpeg",
+                                    downloadUrl = imgUrl,
+                                    noWatermark = true,
+                                )
+                            )
+                        }
+                    }
+
+                    if (options.isNotEmpty()) {
+                        return ResolvedMediaInfo(
+                            title = title,
+                            author = author,
+                            platform = MediaPlatform.TIKTOK,
+                            sourceUrl = sourceUrl,
+                            thumbnailUrl = thumb,
+                            durationSeconds = duration,
+                            options = options,
+                        )
+                    }
+                }
+            }
+        }
+        return parseSocialHtml(html, sourceUrl, MediaPlatform.TIKTOK)
+    }
+
     fun parseFxTwitterJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
         val tweet = root.obj("tweet") ?: return null
         val author = tweet.obj("author")?.str("name").orEmpty()
         val title = tweet.str("text").orEmpty().trim().take(120).ifBlank { "X Post" }
-        val media = tweet.obj("media") ?: return null
+        val media = tweet.obj("media") ?: tweet.obj("quote")?.obj("media") ?: return null
 
         val options = mutableListOf<MediaQualityOption>()
+        val seenUrls = mutableSetOf<String>()
         var thumb = ""
 
         val videos = media.arr("videos")?.list.orEmpty()
         videos.forEachIndexed { idx, vVal ->
             val vObj = vVal as? JsonVal.Obj ?: return@forEachIndexed
-            val url = vObj.str("url").orEmpty()
             if (thumb.isBlank()) thumb = vObj.str("thumbnail_url").orEmpty()
-            if (url.startsWith("http")) {
+            // Pick highest-bitrate mp4 variant if available, else default url
+            val variants = vObj.arr("variants")?.list.orEmpty()
+                .mapNotNull { it as? JsonVal.Obj }
+                .filter { it.str("content_type").orEmpty().contains("mp4", true) }
+                .sortedByDescending { it.num("bitrate") ?: 0.0 }
+            val bestVariantUrl = variants.firstOrNull()?.str("url")
+            val url = bestVariantUrl ?: vObj.str("url").orEmpty()
+            if (url.startsWith("http") && seenUrls.add(url)) {
                 options.add(
                     MediaQualityOption(
                         id = "x_vid_$idx",
-                        label = if (videos.size > 1) "MP4 Video ${idx + 1}" else "MP4 Video (Original)",
+                        label = if (videos.size > 1) "MP4 HD Video ${idx + 1}" else "MP4 HD Video",
                         resolutionLabel = "HD",
                         formatType = MediaFormatType.MP4_VIDEO,
                         extension = "mp4",
@@ -355,11 +510,11 @@ object MediaPlatformParser {
             val pObj = pVal as? JsonVal.Obj ?: return@forEachIndexed
             val url = pObj.str("url").orEmpty()
             if (thumb.isBlank()) thumb = url
-            if (url.startsWith("http")) {
+            if (url.startsWith("http") && seenUrls.add(url)) {
                 options.add(
                     MediaQualityOption(
                         id = "x_img_$idx",
-                        label = "Photo ${idx + 1}",
+                        label = "Photo ${idx + 1} (Original)",
                         resolutionLabel = "JPG",
                         formatType = MediaFormatType.IMAGE,
                         extension = "jpg",
@@ -382,13 +537,54 @@ object MediaPlatformParser {
         )
     }
 
-    fun parseRedditJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
+    fun extractRedditDashMpdUrl(json: String): String? {
+        val rootArr = parseJsonArray(json) ?: return null
+        val listing = rootArr.list.firstOrNull() as? JsonVal.Obj ?: return null
+        val postData = (listing.obj("data")?.arr("children")?.list?.firstOrNull() as? JsonVal.Obj)
+            ?.obj("data") ?: return null
+        val redditVideo = postData.obj("secure_media")?.obj("reddit_video")
+            ?: (postData.arr("crosspost_parent_list")?.list?.firstOrNull() as? JsonVal.Obj)
+                ?.obj("secure_media")?.obj("reddit_video")
+        return redditVideo?.str("dash_url")?.replace("&amp;", "&")?.takeIf { it.startsWith("http") }
+    }
+
+    fun extractRedditAudioCandidatesFromMpd(mpdXml: String, fallbackVideoUrl: String): List<String> {
+        val baseDir = fallbackVideoUrl.substringBefore("?").substringBeforeLast("/")
+        val audioRegex = Regex("""<BaseURL>([^<]*(?:AUDIO|audio)[^<]*\.mp4)</BaseURL>""", RegexOption.IGNORE_CASE)
+        val fromMpd = audioRegex.findAll(mpdXml)
+            .mapNotNull { m ->
+                val filePart = m.groupValues[1].trim()
+                if (filePart.startsWith("http")) filePart else "$baseDir/$filePart"
+            }
+            .toList()
+        return (fromMpd + buildRedditAudioCandidateUrls(fallbackVideoUrl)).distinct()
+    }
+
+    fun buildRedditAudioCandidateUrls(fallbackVideoUrl: String): List<String> {
+        val baseDir = fallbackVideoUrl.substringBefore("?").substringBeforeLast("/")
+        val query = fallbackVideoUrl.substringAfter("?", "").let { if (it.isNotBlank()) "?$it" else "" }
+        return listOf(
+            "$baseDir/CMAF_AUDIO_128.mp4$query",
+            "$baseDir/CMAF_AUDIO_64.mp4$query",
+            "$baseDir/CMAF_audio.mp4$query",
+            "$baseDir/DASH_AUDIO_128.mp4$query",
+            "$baseDir/DASH_AUDIO_64.mp4$query",
+            "$baseDir/DASH_audio.mp4$query",
+            "$baseDir/audio$query",
+        ).distinct()
+    }
+
+    fun parseRedditJson(
+        json: String,
+        sourceUrl: String,
+        verifiedAudioUrl: String? = null,
+    ): ResolvedMediaInfo? {
         val rootArr = parseJsonArray(json) ?: return null
         val listing = rootArr.list.firstOrNull() as? JsonVal.Obj ?: return null
         val postData = (listing.obj("data")?.arr("children")?.list?.firstOrNull() as? JsonVal.Obj)
             ?.obj("data") ?: return null
 
-        val title = postData.str("title").orEmpty().ifBlank { "Reddit Video" }
+        val title = postData.str("title").orEmpty().ifBlank { "Reddit Media" }
         val author = postData.str("subreddit_name_prefixed").orEmpty()
         val thumb = postData.str("thumbnail").orEmpty().takeIf { it.startsWith("http") }.orEmpty()
 
@@ -398,37 +594,82 @@ object MediaPlatformParser {
 
         val options = mutableListOf<MediaQualityOption>()
         val fallbackUrl = redditVideo?.str("fallback_url")?.replace("&amp;", "&").orEmpty()
+        val isGif = redditVideo?.bool("is_gif") == true
         if (fallbackUrl.startsWith("http")) {
-            val audioCandidate = fallbackUrl.replace(Regex("""DASH_\d+(\.mp4)?"""), "DASH_AUDIO_128.mp4")
+            val pairedAudio = if (isGif) {
+                null
+            } else {
+                verifiedAudioUrl ?: buildRedditAudioCandidateUrls(fallbackUrl).firstOrNull()
+            }
             val height = redditVideo?.num("height")?.toInt() ?: 720
             options.add(
                 MediaQualityOption(
                     id = "reddit_mp4",
-                    label = "MP4 Video · ${height}p",
+                    label = if (isGif) "MP4 Video (GIF · ${height}p)" else "MP4 Video · ${height}p",
                     resolutionLabel = "${height}p",
                     formatType = MediaFormatType.MP4_VIDEO,
                     extension = "mp4",
                     mimeType = "video/mp4",
                     downloadUrl = fallbackUrl,
-                    pairedAudioUrl = if (audioCandidate != fallbackUrl) audioCandidate else null,
+                    pairedAudioUrl = pairedAudio,
                     noWatermark = true,
+                    customReferer = "https://www.reddit.com/",
                 )
             )
         } else {
-            val imageUrl = postData.str("url_overridden_by_dest").orEmpty().ifBlank { postData.str("url").orEmpty() }
-            if (imageUrl.endsWith(".jpg", true) || imageUrl.endsWith(".png", true) || imageUrl.endsWith(".webp", true)) {
-                options.add(
-                    MediaQualityOption(
-                        id = "reddit_img",
-                        label = "Original Image",
-                        resolutionLabel = "IMG",
-                        formatType = MediaFormatType.IMAGE,
-                        extension = "jpg",
-                        mimeType = "image/jpeg",
-                        downloadUrl = imageUrl,
-                        noWatermark = true,
+            // Check Reddit gallery
+            val mediaMeta = postData.obj("media_metadata")?.map.orEmpty()
+            val galleryItems = postData.obj("gallery_data")?.arr("items")?.list.orEmpty()
+            if (galleryItems.isNotEmpty() && mediaMeta.isNotEmpty()) {
+                galleryItems.forEachIndexed { idx, gItem ->
+                    val mediaId = (gItem as? JsonVal.Obj)?.str("media_id") ?: return@forEachIndexed
+                    val metaObj = mediaMeta[mediaId] as? JsonVal.Obj ?: return@forEachIndexed
+                    val imgUrl = metaObj.obj("s")?.str("u")?.replace("&amp;", "&").orEmpty()
+                    if (imgUrl.startsWith("http")) {
+                        options.add(
+                            MediaQualityOption(
+                                id = "reddit_gal_$idx",
+                                label = "Gallery Image ${idx + 1}",
+                                resolutionLabel = "IMG",
+                                formatType = MediaFormatType.IMAGE,
+                                extension = "jpg",
+                                mimeType = "image/jpeg",
+                                downloadUrl = imgUrl,
+                                noWatermark = true,
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (options.isEmpty()) {
+                val imageUrl = postData.str("url_overridden_by_dest").orEmpty()
+                    .ifBlank { postData.str("url").orEmpty() }
+                    .replace("&amp;", "&")
+                val previewImg = (postData.obj("preview")?.arr("images")?.list?.firstOrNull() as? JsonVal.Obj)
+                    ?.obj("source")?.str("url")?.replace("&amp;", "&").orEmpty()
+                val bestImg = listOf(imageUrl, previewImg).firstOrNull { u ->
+                    u.startsWith("http") && (
+                        u.contains(".jpg", true) || u.contains(".jpeg", true) ||
+                            u.contains(".png", true) || u.contains(".webp", true) ||
+                            u.contains("i.redd.it", true)
+                        )
+                }
+                if (bestImg != null) {
+                    val isPng = bestImg.contains(".png", true)
+                    options.add(
+                        MediaQualityOption(
+                            id = "reddit_img",
+                            label = "Original Image",
+                            resolutionLabel = "IMG",
+                            formatType = MediaFormatType.IMAGE,
+                            extension = if (isPng) "png" else "jpg",
+                            mimeType = if (isPng) "image/png" else "image/jpeg",
+                            downloadUrl = bestImg,
+                            noWatermark = true,
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -480,6 +721,13 @@ object MediaPlatformParser {
         )
     }
 
+    fun extractVimeoConfigUrl(html: String): String? {
+        val re = Regex(""""configUrl"\s*:\s*"([^"]+)"|window\.vimeo\.clip_page_config\s*=\s*\{[^}]*"config"\s*:\s*"([^"]+)"""")
+        val match = re.find(html) ?: return null
+        val raw = match.groupValues.drop(1).firstOrNull { it.isNotBlank() }
+        return cleanEscapedUrl(raw)
+    }
+
     fun parseVimeoConfigJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
         val title = root.obj("video")?.str("title").orEmpty().ifBlank { "Vimeo Video" }
@@ -502,6 +750,7 @@ object MediaPlatformParser {
                     mimeType = "video/mp4",
                     downloadUrl = url,
                     noWatermark = true,
+                    customReferer = "https://vimeo.com/",
                 )
             }
 
@@ -516,6 +765,90 @@ object MediaPlatformParser {
         )
     }
 
+    fun parseInstagramApiJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
+        val root = parseJsonObject(json) ?: return null
+        val media = root.obj("graphql")?.obj("shortcode_media")
+            ?: root.obj("data")?.obj("xdt_shortcode_media")
+            ?: (root.arr("items")?.list?.firstOrNull() as? JsonVal.Obj)
+            ?: return null
+
+        val caption = media.obj("edge_media_to_caption")?.arr("edges")?.list?.firstOrNull()
+            ?.let { (it as? JsonVal.Obj)?.obj("node")?.str("text") }
+            ?: media.obj("caption")?.str("text")
+            ?: "Instagram Media"
+        val thumb = cleanEscapedUrl(media.str("display_url")).orEmpty()
+        val options = mutableListOf<MediaQualityOption>()
+        val seen = mutableSetOf<String>()
+
+        fun extractNode(node: JsonVal.Obj, idxLabel: String) {
+            val vUrl = cleanEscapedUrl(node.str("video_url"))
+            if (vUrl != null && seen.add(vUrl)) {
+                options.add(
+                    MediaQualityOption(
+                        id = "ig_api_v_${options.size}",
+                        label = if (idxLabel.isNotBlank()) "MP4 Video $idxLabel" else "MP4 HD (No Watermark)",
+                        resolutionLabel = "HD",
+                        formatType = MediaFormatType.MP4_VIDEO,
+                        extension = "mp4",
+                        mimeType = "video/mp4",
+                        downloadUrl = vUrl,
+                        noWatermark = true,
+                    )
+                )
+            }
+            val versions = node.arr("video_versions")?.list.orEmpty()
+                .mapNotNull { it as? JsonVal.Obj }
+                .sortedByDescending { it.num("width") ?: 0.0 }
+            val bestVer = cleanEscapedUrl(versions.firstOrNull()?.str("url"))
+            if (bestVer != null && seen.add(bestVer)) {
+                options.add(
+                    MediaQualityOption(
+                        id = "ig_api_vv_${options.size}",
+                        label = if (idxLabel.isNotBlank()) "MP4 Video $idxLabel" else "MP4 HD (No Watermark)",
+                        resolutionLabel = "HD",
+                        formatType = MediaFormatType.MP4_VIDEO,
+                        extension = "mp4",
+                        mimeType = "video/mp4",
+                        downloadUrl = bestVer,
+                        noWatermark = true,
+                    )
+                )
+            }
+        }
+
+        extractNode(media, "")
+        media.obj("edge_sidecar_to_children")?.arr("edges")?.list.orEmpty().forEachIndexed { i, edge ->
+            (edge as? JsonVal.Obj)?.obj("node")?.let { extractNode(it, "#${i + 1}") }
+        }
+        media.arr("carousel_media")?.list.orEmpty().forEachIndexed { i, item ->
+            (item as? JsonVal.Obj)?.let { extractNode(it, "#${i + 1}") }
+        }
+
+        if (options.isEmpty() && thumb.startsWith("http")) {
+            options.add(
+                MediaQualityOption(
+                    id = "ig_api_img",
+                    label = "Original Image (HD)",
+                    resolutionLabel = "HD",
+                    formatType = MediaFormatType.IMAGE,
+                    extension = "jpg",
+                    mimeType = "image/jpeg",
+                    downloadUrl = thumb,
+                    noWatermark = true,
+                )
+            )
+        }
+
+        if (options.isEmpty()) return null
+        return ResolvedMediaInfo(
+            title = caption.take(100),
+            platform = MediaPlatform.INSTAGRAM,
+            sourceUrl = sourceUrl,
+            thumbnailUrl = thumb,
+            options = options,
+        )
+    }
+
     fun parseSocialHtml(html: String, sourceUrl: String, platform: MediaPlatform): ResolvedMediaInfo? {
         val title = extractOgMeta(html, "og:title")?.ifBlank { null }
             ?: "${platform.displayName} Media"
@@ -524,7 +857,7 @@ object MediaPlatformParser {
         val options = mutableListOf<MediaQualityOption>()
         val seenUrls = mutableSetOf<String>()
 
-        fun addVideo(raw: String?, label: String, res: String) {
+        fun addVideo(raw: String?, label: String, res: String, pairedAudio: String? = null) {
             val cleaned = cleanEscapedUrl(raw) ?: return
             if (!cleaned.startsWith("http") || cleaned.contains(".m3u8")) return
             if (seenUrls.add(cleaned)) {
@@ -537,6 +870,7 @@ object MediaPlatformParser {
                         extension = "mp4",
                         mimeType = "video/mp4",
                         downloadUrl = cleaned,
+                        pairedAudioUrl = pairedAudio,
                         noWatermark = true,
                     )
                 )
@@ -550,10 +884,13 @@ object MediaPlatformParser {
             Regex(""""hd_src_no_ratelimit"\s*:\s*"([^"]+)""""),
             Regex(""""hd_src"\s*:\s*"([^"]+)""""),
             Regex(""""video_url"\s*:\s*"([^"]+)""""),
+            Regex(""""playback_url"\s*:\s*"([^"]+)""""),
             Regex(""""video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)""""),
             Regex(""""playAddr"\s*:\s*"([^"]+)""""),
             Regex(""""downloadAddr"\s*:\s*"([^"]+)""""),
-            Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\]+\.mp4"""),
+            Regex(""""V_(?:1080P|720P|480P|EXP7)"\s*:\s*\{[^}]*"url"\s*:\s*"([^"]+\.mp4[^"]*)""""),
+            Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.mp4"""),
+            Regex("""https://video\.twimg\.com/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*"""),
         )
         for (re in hdPatterns) {
             re.findAll(html).forEach { m ->
@@ -565,6 +902,7 @@ object MediaPlatformParser {
         val sdPatterns = listOf(
             Regex(""""browser_native_sd_url"\s*:\s*"([^"]+)""""),
             Regex(""""playable_url"\s*:\s*"([^"]+)""""),
+            Regex(""""sd_src_no_ratelimit"\s*:\s*"([^"]+)""""),
             Regex(""""sd_src"\s*:\s*"([^"]+)""""),
         )
         for (re in sdPatterns) {
@@ -574,13 +912,31 @@ object MediaPlatformParser {
             }
         }
 
+        // Facebook DASH manifest (separate video + audio BaseURLs inside escaped XML)
+        if (platform == MediaPlatform.FACEBOOK) {
+            val dashMatch = Regex(""""dash_manifest"\s*:\s*"((?:[^"\\]|\\.)+)"""").find(html)
+            if (dashMatch != null) {
+                val manifestXml = unescapeJsonString(dashMatch.groupValues[1])
+                val audioUrl = Regex("""<Representation[^>]+mimeType=["']audio/mp4["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                    .find(manifestXml)?.groupValues?.getOrNull(1)
+                    ?.let(::cleanEscapedUrl)
+                val videoUrl = Regex("""<Representation[^>]+mimeType=["']video/mp4["'][^>]*>.*?<BaseURL>([^<]+)</BaseURL>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                    .findAll(manifestXml)
+                    .mapNotNull { cleanEscapedUrl(it.groupValues[1]) }
+                    .firstOrNull()
+                if (videoUrl != null) {
+                    addVideo(videoUrl, "MP4 HD (Muxed Audio)", "HD", pairedAudio = audioUrl)
+                }
+            }
+        }
+
         listOf("og:video:secure_url", "og:video:url", "og:video").forEach { prop ->
             extractOgMeta(html, prop)?.let { addVideo(it, "MP4 Video (No Watermark)", "MP4") }
         }
 
-        // Pinterest or Instagram original image fallback
-        if (options.isEmpty() && (platform == MediaPlatform.PINTEREST || platform == MediaPlatform.INSTAGRAM)) {
-            val origPin = Regex("""https://i\.pinimg\.com/(?:originals|736x)/[^"'\s\\]+\.(?:jpg|jpeg|png|webp)""", RegexOption.IGNORE_CASE)
+        // Pinterest / Instagram / Threads original image fallback
+        if (options.isEmpty() && (platform == MediaPlatform.PINTEREST || platform == MediaPlatform.INSTAGRAM || platform == MediaPlatform.THREADS)) {
+            val origPin = Regex("""https://i\.pinimg\.com/(?:originals|736x)/[^"'\s\\<>]+\.(?:jpg|jpeg|png|webp)""", RegexOption.IGNORE_CASE)
                 .find(html)?.value
             val imgUrl = cleanEscapedUrl(origPin ?: thumb)
             if (imgUrl != null && imgUrl.startsWith("http")) {
@@ -631,14 +987,32 @@ object MediaPlatformParser {
             val label = obj.str("label").orEmpty().ifBlank { "MP4 Video" }
             val type = obj.str("type").orEmpty()
             val isImage = type == "image"
+            val isAudio = type == "audio" || label.contains("Audio", ignoreCase = true)
             options.add(
                 MediaQualityOption(
                     id = "bridge_$idx",
                     label = label,
-                    resolutionLabel = if (isImage) "IMG" else if (label.contains("HD", true)) "HD" else "MP4",
-                    formatType = if (isImage) MediaFormatType.IMAGE else MediaFormatType.MP4_VIDEO,
-                    extension = if (isImage) "jpg" else "mp4",
-                    mimeType = if (isImage) "image/jpeg" else "video/mp4",
+                    resolutionLabel = when {
+                        isImage -> "IMG"
+                        isAudio -> "M4A"
+                        label.contains("HD", true) -> "HD"
+                        else -> "MP4"
+                    },
+                    formatType = when {
+                        isImage -> MediaFormatType.IMAGE
+                        isAudio -> MediaFormatType.AUDIO
+                        else -> MediaFormatType.MP4_VIDEO
+                    },
+                    extension = when {
+                        isImage -> "jpg"
+                        isAudio -> "m4a"
+                        else -> "mp4"
+                    },
+                    mimeType = when {
+                        isImage -> "image/jpeg"
+                        isAudio -> "audio/mp4"
+                        else -> "video/mp4"
+                    },
                     downloadUrl = url,
                     noWatermark = true,
                 )
@@ -668,13 +1042,27 @@ object MediaPlatformParser {
         return (re1.find(html) ?: re2.find(html))?.groupValues?.getOrNull(1)?.replace("&amp;", "&")?.trim()
     }
 
-    private fun cleanEscapedUrl(raw: String?): String? {
+    private fun unescapeJsonString(raw: String): String {
+        return raw
+            .replace("\\u003C", "<", ignoreCase = true)
+            .replace("\\u003E", ">", ignoreCase = true)
+            .replace("\\u002F", "/", ignoreCase = true)
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("\\u003D", "=", ignoreCase = true)
+            .replace("\\u0022", "\"", ignoreCase = true)
+            .replace("\\\"", "\"")
+            .replace("\\/", "/")
+            .replace("\\n", "\n")
+    }
+
+    fun cleanEscapedUrl(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         return raw.trim()
             .replace("\\u002F", "/", ignoreCase = true)
             .replace("\\u0026", "&", ignoreCase = true)
             .replace("\\u003D", "=", ignoreCase = true)
             .replace("\\u0025", "%", ignoreCase = true)
+            .replace("\\u003A", ":", ignoreCase = true)
             .replace("\\/", "/")
             .replace("&amp;", "&")
             .takeIf { it.startsWith("http://") || it.startsWith("https://") }

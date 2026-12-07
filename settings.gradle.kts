@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ThreadPress"
+rootProject.name = "Gizmo Downloader"
 
 include(":app")

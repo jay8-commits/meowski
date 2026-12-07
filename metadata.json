@@ -1,6 +1,6 @@
 {
-  "name": "ThreadPress",
-  "description": "Convert ChatGPT conversation share links into clean, editorial-grade offline PDFs with timestamps, code blocks, and embedded images—auto-saved to Downloads and ready to read or share offline.",
+  "name": "Gizmo Downloader",
+  "description": "Fast multi-platform no-watermark video & audio downloader, automatic Video Harvester with custom batch count selection, and AI conversation to editorial offline PDF converter.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

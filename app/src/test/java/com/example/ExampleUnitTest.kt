@@ -127,6 +127,161 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun `updated downloader parsers handle Reddit CMAF MPD Pinterest V_720P Facebook DASH Instagram API and TikTok rehydration`() {
+        // Reddit CMAF MPD audio resolution + gallery
+        val redditVideoJson = """
+            [
+              {
+                "data": {
+                  "children": [
+                    {
+                      "data": {
+                        "title": "Cool Clip",
+                        "subreddit_name_prefixed": "r/videos",
+                        "secure_media": {
+                          "reddit_video": {
+                            "fallback_url": "https://v.redd.it/abc123/CMAF_720.mp4?source=fallback",
+                            "dash_url": "https://v.redd.it/abc123/DASHPlaylist.mpd",
+                            "height": 720,
+                            "is_gif": false
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+        """.trimIndent()
+        val mpdXml = """
+            <MPD>
+              <AdaptationSet contentType="audio">
+                <Representation><BaseURL>CMAF_AUDIO_128.mp4</BaseURL></Representation>
+              </AdaptationSet>
+            </MPD>
+        """.trimIndent()
+        val audioCandidates = MediaPlatformParser.extractRedditAudioCandidatesFromMpd(
+            mpdXml,
+            "https://v.redd.it/abc123/CMAF_720.mp4?source=fallback",
+        )
+        assertTrue(audioCandidates.first().endsWith("/CMAF_AUDIO_128.mp4"))
+        val redditParsed = MediaPlatformParser.parseRedditJson(
+            redditVideoJson,
+            "https://www.reddit.com/r/videos/comments/xyz/cool/",
+            verifiedAudioUrl = audioCandidates.first(),
+        )
+        assertNotNull(redditParsed)
+        assertEquals("https://v.redd.it/abc123/CMAF_AUDIO_128.mp4", redditParsed!!.options[0].pairedAudioUrl)
+
+        // Facebook DASH manifest with escaped XML
+        val fbDashHtml = """
+            <html><head><meta property="og:title" content="FB DASH Reel"/></head><body>
+            <script>{"dash_manifest":"<MPD><Representation mimeType=\"video\/mp4\"><BaseURL>https:\/\/scontent.xx.fbcdn.net\/v1080.mp4<\/BaseURL><\/Representation><Representation mimeType=\"audio\/mp4\"><BaseURL>https:\/\/scontent.xx.fbcdn.net\/audio.mp4<\/BaseURL><\/Representation><\/MPD>"}</script>
+            </body></html>
+        """.trimIndent()
+        val fbDashParsed = MediaPlatformParser.parseSocialHtml(fbDashHtml, "https://www.facebook.com/reel/999", MediaPlatform.FACEBOOK)
+        assertNotNull(fbDashParsed)
+        assertEquals("https://scontent.xx.fbcdn.net/v1080.mp4", fbDashParsed!!.options[0].downloadUrl)
+        assertEquals("https://scontent.xx.fbcdn.net/audio.mp4", fbDashParsed.options[0].pairedAudioUrl)
+
+        // Pinterest V_720P MP4 JSON
+        val pinHtml = """
+            <html><body><script>{"videos":{"video_list":{"V_720P":{"url":"https://v1.pinimg.com/videos/mc/720p/aa/bb/cc.mp4"}}}}</script></body></html>
+        """.trimIndent()
+        val pinParsed = MediaPlatformParser.parseSocialHtml(pinHtml, "https://www.pinterest.com/pin/12345/", MediaPlatform.PINTEREST)
+        assertNotNull(pinParsed)
+        assertEquals("https://v1.pinimg.com/videos/mc/720p/aa/bb/cc.mp4", pinParsed!!.options[0].downloadUrl)
+
+        // Instagram API carousel JSON
+        val igJson = """
+            {
+              "data": {
+                "xdt_shortcode_media": {
+                  "edge_media_to_caption": { "edges": [{ "node": { "text": "IG Reel Caption" } }] },
+                  "video_versions": [
+                    { "width": 720, "url": "https://cdninstagram.com/720.mp4" },
+                    { "width": 1080, "url": "https://cdninstagram.com/1080.mp4" }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val igParsed = MediaPlatformParser.parseInstagramApiJson(igJson, "https://www.instagram.com/reel/AbCd/")
+        assertNotNull(igParsed)
+        assertEquals("https://cdninstagram.com/1080.mp4", igParsed!!.options[0].downloadUrl)
+
+        // TikTok rehydration JSON
+        val ttRehyd = """
+            <html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"desc":"Dance","author":{"nickname":"Dancer"},"video":{"duration":18,"bitrateInfo":[{"Bitrate":1200000,"GearName":"hd","PlayAddr":{"UrlList":["https://v16.tiktokcdn.com/hd.mp4"]}}]},"music":{"playUrl":"https://sf16.tiktokcdn.com/song.mp3"}}}}}}
+            </script></body></html>
+        """.trimIndent()
+        val ttRehydParsed = MediaPlatformParser.parseTikTokRehydrationHtml(ttRehyd, "https://www.tiktok.com/@dancer/video/1")
+        assertNotNull(ttRehydParsed)
+        assertEquals("https://v16.tiktokcdn.com/hd.mp4", ttRehydParsed!!.options[0].downloadUrl)
+        assertEquals("mp3", ttRehydParsed.options.last().extension)
+    }
+
+    @Test
+    fun `video harvester parser extracts YouTube feeds Reddit subreddits TikTok user posts and bridge JSON`() {
+        val atomXml = """
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <title>Tech Channel</title>
+              <entry>
+                <yt:videoId>dQw4w9WgXcQ</yt:videoId>
+                <title>First Clip</title>
+                <author><name>Tech Channel</name></author>
+                <media:thumbnail url="https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"/>
+              </entry>
+              <entry>
+                <yt:videoId>abcDEF12345</yt:videoId>
+                <title>Second Clip</title>
+                <author><name>Tech Channel</name></author>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val (ytTitle, ytItems) = com.example.data.media.VideoHarvesterParser.parseYouTubeAtomFeed(atomXml, "https://youtube.com/@tech")
+        assertEquals("Tech Channel", ytTitle)
+        assertEquals(2, ytItems.size)
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", ytItems[0].sourceUrl)
+
+        val redditSubJson = """
+            {
+              "data": {
+                "children": [
+                  {
+                    "data": {
+                      "title": "Sub Video 1",
+                      "permalink": "/r/videos/comments/111/sub_video_1/",
+                      "subreddit_name_prefixed": "r/videos",
+                      "secure_media": { "reddit_video": { "duration": 42, "fallback_url": "https://v.redd.it/111/CMAF_720.mp4" } }
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val (rdTitle, rdItems) = com.example.data.media.VideoHarvesterParser.parseRedditSubredditJson(redditSubJson, "https://www.reddit.com/r/videos/")
+        assertEquals("r/videos Videos", rdTitle)
+        assertEquals(1, rdItems.size)
+        assertEquals("0:42", rdItems[0].durationLabel)
+
+        val bridgeJson = """
+            {
+              "pageTitle": "Scraped Reels",
+              "items": [
+                { "sourceUrl": "https://www.instagram.com/reel/ABC123/", "title": "Reel 1" },
+                { "sourceUrl": "https://cdn.example.com/clip.mp4", "directMediaUrl": "https://cdn.example.com/clip.mp4", "title": "Direct Clip" }
+              ]
+            }
+        """.trimIndent()
+        val (bTitle, bItems) = com.example.data.media.VideoHarvesterParser.parseBridgeHarvestJson(bridgeJson)
+        assertEquals("Scraped Reels", bTitle)
+        assertEquals(2, bItems.size)
+        assertEquals("https://cdn.example.com/clip.mp4", bItems[1].directMediaUrl)
+    }
+
+    @Test
     fun `parseBridgeJson resolves relative image paths markdown images and detects error payload`() {
         val errorJson = """{"error":"This shared conversation link is unavailable or deleted."}"""
         assertEquals(

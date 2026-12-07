@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -29,6 +30,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.URI
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -62,13 +64,13 @@ class MediaDownloaderService(
         .followRedirects(true)
         .build()
 
-    private val desktopUa =
+    internal val desktopUa =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
 
-    private val mobileUa =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    internal val mobileUa =
+        "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
     suspend fun resolveMedia(url: String): MediaResolveOutcome = withContext(Dispatchers.IO) {
         val platform = MediaPlatformParser.detectPlatform(url)
@@ -82,14 +84,63 @@ class MediaDownloaderService(
                 MediaPlatform.VIMEO -> resolveVimeo(url)
                 MediaPlatform.INSTAGRAM -> resolveInstagram(url)
                 MediaPlatform.PINTEREST -> resolvePinterest(url)
-                MediaPlatform.FACEBOOK,
-                MediaPlatform.THREADS,
-                MediaPlatform.OTHER,
-                -> resolveViaHtmlOrWeb(url, platform)
+                MediaPlatform.FACEBOOK -> resolveFacebook(url)
+                MediaPlatform.THREADS -> resolveViaHtmlOrWeb(url, platform)
+                MediaPlatform.OTHER -> resolveOtherOrDirect(url)
             }
         } catch (e: Exception) {
             MediaResolveOutcome.Error(e.message ?: "Failed to inspect ${platform.displayName} link.")
         }
+    }
+
+    private fun resolveOtherOrDirect(url: String): MediaResolveOutcome {
+        val lower = url.lowercase(Locale.US).substringBefore("?")
+        if (lower.endsWith(".mp4") || lower.endsWith(".m4v") || lower.endsWith(".mov") || lower.endsWith(".webm")) {
+            val fileTitle = url.substringBefore("?").substringAfterLast("/").substringBeforeLast(".").ifBlank { "Web Video" }
+            return MediaResolveOutcome.Success(
+                ResolvedMediaInfo(
+                    title = fileTitle,
+                    platform = MediaPlatform.OTHER,
+                    sourceUrl = url,
+                    options = listOf(
+                        MediaQualityOption(
+                            id = "direct_mp4",
+                            label = "Direct MP4 Video",
+                            resolutionLabel = "MP4",
+                            formatType = MediaFormatType.MP4_VIDEO,
+                            extension = "mp4",
+                            mimeType = "video/mp4",
+                            downloadUrl = url,
+                            noWatermark = true,
+                        )
+                    ),
+                )
+            )
+        }
+        if (lower.endsWith(".mp3") || lower.endsWith(".m4a")) {
+            val ext = if (lower.endsWith(".mp3")) "mp3" else "m4a"
+            val mime = if (ext == "mp3") "audio/mpeg" else "audio/mp4"
+            return MediaResolveOutcome.Success(
+                ResolvedMediaInfo(
+                    title = "Direct Audio",
+                    platform = MediaPlatform.OTHER,
+                    sourceUrl = url,
+                    options = listOf(
+                        MediaQualityOption(
+                            id = "direct_audio",
+                            label = "Audio · ${ext.uppercase(Locale.US)}",
+                            resolutionLabel = ext.uppercase(Locale.US),
+                            formatType = MediaFormatType.AUDIO,
+                            extension = ext,
+                            mimeType = mime,
+                            downloadUrl = url,
+                            noWatermark = true,
+                        )
+                    ),
+                )
+            )
+        }
+        return resolveViaHtmlOrWeb(url, MediaPlatform.OTHER)
     }
 
     private fun resolveYouTube(url: String): MediaResolveOutcome {
@@ -105,22 +156,34 @@ class MediaDownloaderService(
 
         val clients = listOf(
             InnerTubeClient(
-                clientIdHeader = "5",
-                clientVersion = "19.45.4",
-                userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)",
-                bodyJson = """{"context":{"client":{"clientName":"IOS","clientVersion":"19.45.4","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.1.0.22B83","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                clientIdHeader = "28",
+                clientVersion = "1.61.48",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.61.48","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
-                clientIdHeader = "28",
-                clientVersion = "1.60.19",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.60.19","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                clientIdHeader = "5",
+                clientVersion = "20.10.4",
+                userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X)",
+                bodyJson = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.10.4","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.1.22D72","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
                 clientIdHeader = "85",
                 clientVersion = "2.0",
                 userAgent = desktopUa,
                 bodyJson = """{"context":{"client":{"clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"en","gl":"US"},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+            ),
+            InnerTubeClient(
+                clientIdHeader = "3",
+                clientVersion = "20.10.38",
+                userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 15; en_US; Pixel 9 Build/AP3A.241005.015) gzip",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.10.38","androidSdkVersion":35,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+            ),
+            InnerTubeClient(
+                clientIdHeader = "2",
+                clientVersion = "2.20250214.01.00",
+                userAgent = mobileUa,
+                bodyJson = """{"context":{"client":{"clientName":"MWEB","clientVersion":"2.20250214.01.00","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
         )
 
@@ -140,7 +203,7 @@ class MediaDownloaderService(
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val json = resp.body?.string().orEmpty()
-                        MediaPlatformParser.parseYouTubePlayerJson(json, url)?.let {
+                        MediaPlatformParser.parseYouTubePlayerJson(json, url, ytClient.userAgent)?.let {
                             return MediaResolveOutcome.Success(it)
                         }
                     }
@@ -148,13 +211,13 @@ class MediaDownloaderService(
             }
         }
 
-        // Try direct watch HTML for ytInitialPlayerResponse
+        // Fallback: watch HTML ytInitialPlayerResponse
         val html = fetchText("https://www.youtube.com/watch?v=$videoId&bpctr=9999999999&has_verified=1", desktopUa).second
         val marker = "var ytInitialPlayerResponse = "
         val start = html.indexOf(marker)
         if (start >= 0) {
             extractJsonBlock(html, start + marker.length)?.let { json ->
-                MediaPlatformParser.parseYouTubePlayerJson(json, url)?.let {
+                MediaPlatformParser.parseYouTubePlayerJson(json, url, desktopUa)?.let {
                     return MediaResolveOutcome.Success(it)
                 }
             }
@@ -163,34 +226,79 @@ class MediaDownloaderService(
         return MediaResolveOutcome.NeedsWebExtraction("https://m.youtube.com/watch?v=$videoId", MediaPlatform.YOUTUBE)
     }
 
-    private fun resolveTikTok(url: String): MediaResolveOutcome {
-        val formBody = FormBody.Builder()
-            .add("url", url)
-            .add("hd", "1")
-            .build()
-        val req = Request.Builder()
-            .url("https://www.tikwm.com/api/")
-            .post(formBody)
-            .header("User-Agent", mobileUa)
-            .header("Accept", "application/json")
-            .build()
+    private suspend fun resolveTikTok(url: String): MediaResolveOutcome {
+        val canonicalUrl = if (url.contains("vt.tiktok.com", true) || url.contains("vm.tiktok.com", true) || url.contains("/t/", true)) {
+            resolveRedirectUrl(url, mobileUa)
+        } else {
+            url
+        }
 
-        runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val json = resp.body?.string().orEmpty()
-                    MediaPlatformParser.parseTikWmJson(json, url)?.let {
-                        return MediaResolveOutcome.Success(it)
+        repeat(2) { attempt ->
+            val formBody = FormBody.Builder()
+                .add("url", canonicalUrl)
+                .add("hd", "1")
+                .build()
+            val req = Request.Builder()
+                .url("https://www.tikwm.com/api/")
+                .post(formBody)
+                .header("User-Agent", mobileUa)
+                .header("Accept", "application/json")
+                .build()
+
+            runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val json = resp.body?.string().orEmpty()
+                        MediaPlatformParser.parseTikWmJson(json, url)?.let {
+                            return MediaResolveOutcome.Success(it)
+                        }
                     }
                 }
             }
+            if (attempt == 0) delay(1100L)
         }
 
-        return resolveViaHtmlOrWeb(url, MediaPlatform.TIKTOK)
+        // Fallback to TikTok HTML rehydration JSON
+        val (finalUrl, html) = fetchText(canonicalUrl, desktopUa)
+        if (html.isNotBlank()) {
+            MediaPlatformParser.parseTikTokRehydrationHtml(html, finalUrl)?.let {
+                return MediaResolveOutcome.Success(it)
+            }
+        }
+
+        return MediaResolveOutcome.NeedsWebExtraction(canonicalUrl, MediaPlatform.TIKTOK)
+    }
+
+    private fun resolveFacebook(url: String): MediaResolveOutcome {
+        val expanded = if (url.contains("fb.watch", true) || url.contains("/share/", true)) {
+            resolveRedirectUrl(url, desktopUa)
+        } else {
+            url
+        }
+
+        val candidates = mutableListOf(expanded)
+        if (expanded.contains("www.facebook.com", true)) {
+            candidates.add(expanded.replace("www.facebook.com", "m.facebook.com", ignoreCase = true))
+        }
+        val encoded = runCatching { URLEncoder.encode(expanded, "UTF-8") }.getOrNull()
+        if (encoded != null) {
+            candidates.add("https://www.facebook.com/plugins/video.php?href=$encoded&show_text=0")
+        }
+
+        for (target in candidates.distinct()) {
+            val (finalUrl, html) = fetchTextWithBrowserNavHeaders(target, desktopUa)
+            if (html.isNotBlank()) {
+                MediaPlatformParser.parseSocialHtml(html, finalUrl, MediaPlatform.FACEBOOK)?.let {
+                    return MediaResolveOutcome.Success(it)
+                }
+            }
+        }
+        return MediaResolveOutcome.NeedsWebExtraction(expanded, MediaPlatform.FACEBOOK)
     }
 
     private fun resolveTwitterX(url: String): MediaResolveOutcome {
-        val pair = MediaPlatformParser.extractXStatusPair(url)
+        val resolvedUrl = if (url.contains("t.co/", true)) resolveRedirectUrl(url, desktopUa) else url
+        val pair = MediaPlatformParser.extractXStatusPair(resolvedUrl)
         if (pair != null) {
             val (user, statusId) = pair
             val apiUrls = listOf(
@@ -206,17 +314,41 @@ class MediaDownloaderService(
                 }
             }
         }
-        return MediaResolveOutcome.NeedsWebExtraction(url, MediaPlatform.TWITTER_X)
+        return MediaResolveOutcome.NeedsWebExtraction(resolvedUrl, MediaPlatform.TWITTER_X)
     }
 
     private fun resolveReddit(url: String): MediaResolveOutcome {
-        val (resolvedUrl, _) = fetchText(url, mobileUa)
+        val resolvedUrl = resolveRedirectUrl(url, desktopUa)
         val cleanBase = resolvedUrl.substringBefore("?").trimEnd('/')
-        val jsonUrl = "$cleanBase.json?raw_json=1"
-        val (_, json) = fetchText(jsonUrl, "ThreadPress/1.0 (Android)")
-        if (json.isNotBlank()) {
-            MediaPlatformParser.parseRedditJson(json, url)?.let {
-                return MediaResolveOutcome.Success(it)
+        val jsonCandidates = buildList {
+            add("$cleanBase.json?raw_json=1")
+            if (cleanBase.contains("www.reddit.com", true)) {
+                add(cleanBase.replace("www.reddit.com", "old.reddit.com", true) + ".json?raw_json=1")
+            }
+        }
+
+        for (jsonUrl in jsonCandidates) {
+            val (_, json) = fetchText(jsonUrl, desktopUa, acceptHeader = "application/json")
+            if (json.isNotBlank() && json.trimStart().startsWith("[")) {
+                // Probe DASH MPD + exact audio URL so muxing succeeds cleanly
+                var verifiedAudio: String? = null
+                val mpdUrl = MediaPlatformParser.extractRedditDashMpdUrl(json)
+                val initialParsed = MediaPlatformParser.parseRedditJson(json, url)
+                val fallbackVideo = initialParsed?.options?.firstOrNull()?.downloadUrl
+                if (fallbackVideo != null && initialParsed.options.firstOrNull()?.pairedAudioUrl != null) {
+                    val mpdXml = if (mpdUrl != null) fetchText(mpdUrl, desktopUa).second else ""
+                    val candidates = if (mpdXml.isNotBlank()) {
+                        MediaPlatformParser.extractRedditAudioCandidatesFromMpd(mpdXml, fallbackVideo)
+                    } else {
+                        MediaPlatformParser.buildRedditAudioCandidateUrls(fallbackVideo)
+                    }
+                    verifiedAudio = candidates.firstOrNull { candidate ->
+                        probeUrlExists(candidate, "https://www.reddit.com/")
+                    }
+                }
+                MediaPlatformParser.parseRedditJson(json, url, verifiedAudio)?.let {
+                    return MediaResolveOutcome.Success(it)
+                }
             }
         }
         return MediaResolveOutcome.NeedsWebExtraction(resolvedUrl, MediaPlatform.REDDIT)
@@ -235,11 +367,26 @@ class MediaDownloaderService(
     }
 
     private fun resolveVimeo(url: String): MediaResolveOutcome {
-        val id = Regex("""vimeo\.com/(?:video/)?(\d+)""").find(url)?.groupValues?.getOrNull(1)
+        val m = Regex("""vimeo\.com/(?:video/)?(\d+)(?:/([A-Za-z0-9]+))?""").find(url)
+        val id = m?.groupValues?.getOrNull(1)
+        val hash = m?.groupValues?.getOrNull(2)?.takeIf { it.isNotBlank() }
         if (id != null) {
-            val (_, json) = fetchText("https://player.vimeo.com/video/$id/config", desktopUa)
+            val configUrl = buildString {
+                append("https://player.vimeo.com/video/$id/config")
+                if (hash != null) append("?h=$hash")
+            }
+            val (_, json) = fetchTextWithReferer(configUrl, desktopUa, "https://vimeo.com/")
             MediaPlatformParser.parseVimeoConfigJson(json, url)?.let {
                 return MediaResolveOutcome.Success(it)
+            }
+            // Fallback: fetch vimeo page HTML for signed configUrl
+            val (_, html) = fetchTextWithBrowserNavHeaders(url, desktopUa)
+            val signedConfigUrl = MediaPlatformParser.extractVimeoConfigUrl(html)
+            if (signedConfigUrl != null) {
+                val (_, signedJson) = fetchTextWithReferer(signedConfigUrl, desktopUa, "https://vimeo.com/")
+                MediaPlatformParser.parseVimeoConfigJson(signedJson, url)?.let {
+                    return MediaResolveOutcome.Success(it)
+                }
             }
         }
         return resolveViaHtmlOrWeb(url, MediaPlatform.VIMEO)
@@ -250,15 +397,20 @@ class MediaDownloaderService(
         var targetUrl = url
         var initialHtml = ""
         if (shortcode == null) {
-            val (finalUrl, html) = fetchText(url, desktopUa)
+            val (finalUrl, html) = fetchTextWithBrowserNavHeaders(url, desktopUa)
             targetUrl = finalUrl
             initialHtml = html
             shortcode = MediaPlatformParser.extractInstagramShortcode(finalUrl)
         }
         if (shortcode != null) {
             val embedUrl = "https://www.instagram.com/p/$shortcode/embed/captioned/"
-            val (_, embedHtml) = fetchText(embedUrl, desktopUa)
+            val (_, embedHtml) = fetchTextWithBrowserNavHeaders(embedUrl, desktopUa)
             MediaPlatformParser.parseSocialHtml(embedHtml, targetUrl, MediaPlatform.INSTAGRAM)?.let {
+                return MediaResolveOutcome.Success(it)
+            }
+            val apiUrl = "https://www.instagram.com/p/$shortcode/?__a=1&__d=dis"
+            val (_, apiJson) = fetchText(apiUrl, desktopUa, acceptHeader = "application/json")
+            MediaPlatformParser.parseInstagramApiJson(apiJson, targetUrl)?.let {
                 return MediaResolveOutcome.Success(it)
             }
         }
@@ -271,7 +423,8 @@ class MediaDownloaderService(
     }
 
     private fun resolvePinterest(url: String): MediaResolveOutcome {
-        val (finalUrl, html) = fetchText(url, desktopUa)
+        val expanded = if (url.contains("pin.it", true)) resolveRedirectUrl(url, desktopUa) else url
+        val (finalUrl, html) = fetchTextWithBrowserNavHeaders(expanded, desktopUa)
         MediaPlatformParser.parseSocialHtml(html, finalUrl, MediaPlatform.PINTEREST)?.let {
             return MediaResolveOutcome.Success(it)
         }
@@ -279,7 +432,7 @@ class MediaDownloaderService(
     }
 
     private fun resolveViaHtmlOrWeb(url: String, platform: MediaPlatform): MediaResolveOutcome {
-        val (finalUrl, html) = fetchText(url, desktopUa)
+        val (finalUrl, html) = fetchTextWithBrowserNavHeaders(url, desktopUa)
         MediaPlatformParser.parseSocialHtml(html, finalUrl, platform)?.let {
             return MediaResolveOutcome.Success(it)
         }
@@ -300,15 +453,22 @@ class MediaDownloaderService(
         val muxTemp = File(cacheDir, "muxed_$stamp.mp4")
 
         try {
-            // Avoid sending YouTube web Referer to googlevideo.com signed CDN URLs
-            val referer = if (info.platform == MediaPlatform.YOUTUBE) null else extractOrigin(info.sourceUrl)
+            val defaultReferer = when (info.platform) {
+                MediaPlatform.YOUTUBE -> null
+                MediaPlatform.TIKTOK -> option.customReferer ?: "https://www.tiktok.com/"
+                MediaPlatform.VIMEO -> option.customReferer ?: "https://vimeo.com/"
+                MediaPlatform.REDDIT -> option.customReferer ?: "https://www.reddit.com/"
+                else -> option.customReferer ?: extractOrigin(info.sourceUrl)
+            }
+            val ua = option.customUserAgent ?: mobileUa
             val hasPairedAudio = !option.pairedAudioUrl.isNullOrBlank() && option.formatType == MediaFormatType.MP4_VIDEO
 
             val (downloadedOk, audioOk) = coroutineScope {
                 val mainJob = async {
                     fastDownloadToFile(
                         url = option.downloadUrl,
-                        referer = referer,
+                        referer = defaultReferer,
+                        userAgent = ua,
                         targetFile = mainTemp,
                         onProgress = onDownloading,
                     )
@@ -317,7 +477,8 @@ class MediaDownloaderService(
                     async {
                         fastDownloadToFile(
                             url = option.pairedAudioUrl!!,
-                            referer = referer,
+                            referer = defaultReferer,
+                            userAgent = ua,
                             targetFile = audioTemp,
                             onProgress = { _, _ -> },
                         )
@@ -380,22 +541,23 @@ class MediaDownloaderService(
 
     /**
      * Multi-connection parallel Range chunk downloader (4 threads for >= 1.5 MB when supported),
-     * falling back to 64KB streaming + no-Referer retry on 403.
+     * falling back to 64KB streaming + no-Referer / desktop-UA retry on 403.
      */
     private suspend fun fastDownloadToFile(
         url: String,
         referer: String?,
+        userAgent: String,
         targetFile: File,
         onProgress: (Long, Long) -> Unit,
     ): Boolean {
-        val probe = probeRangeSupport(url, referer)
-            ?: if (!referer.isNullOrBlank()) probeRangeSupport(url, null) else null
+        val probe = probeRangeSupport(url, referer, userAgent)
+            ?: if (!referer.isNullOrBlank()) probeRangeSupport(url, null, userAgent) else null
 
         if (probe != null && probe.supportsRanges && probe.contentLength >= 1_500_000L) {
-            val effectiveReferer = probe.effectiveReferer
             val ok = parallelChunkDownload(
                 url = url,
-                referer = effectiveReferer,
+                referer = probe.effectiveReferer,
+                userAgent = userAgent,
                 totalBytes = probe.contentLength,
                 targetFile = targetFile,
                 onProgress = onProgress,
@@ -403,10 +565,9 @@ class MediaDownloaderService(
             if (ok) return true
         }
 
-        if (streamToFile(url, referer, targetFile, onProgress)) return true
-        if (!referer.isNullOrBlank()) {
-            return streamToFile(url, null, targetFile, onProgress)
-        }
+        if (streamToFile(url, referer, userAgent, targetFile, onProgress)) return true
+        if (!referer.isNullOrBlank() && streamToFile(url, null, userAgent, targetFile, onProgress)) return true
+        if (userAgent != desktopUa && streamToFile(url, null, desktopUa, targetFile, onProgress)) return true
         return false
     }
 
@@ -416,9 +577,9 @@ class MediaDownloaderService(
         val effectiveReferer: String?,
     )
 
-    private fun probeRangeSupport(url: String, referer: String?): RangeProbeResult? {
+    private fun probeRangeSupport(url: String, referer: String?, userAgent: String): RangeProbeResult? {
         return runCatching {
-            val req = buildDownloadRequest(url, referer)
+            val req = buildDownloadRequest(url, referer, userAgent)
                 .header("Range", "bytes=0-0")
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -440,6 +601,7 @@ class MediaDownloaderService(
     private suspend fun parallelChunkDownload(
         url: String,
         referer: String?,
+        userAgent: String,
         totalBytes: Long,
         targetFile: File,
         onProgress: (Long, Long) -> Unit,
@@ -458,7 +620,7 @@ class MediaDownloaderService(
                 val start = idx * chunkSize
                 val end = if (idx == chunkCount - 1) totalBytes - 1 else (start + chunkSize - 1)
                 async(Dispatchers.IO) {
-                    val req = buildDownloadRequest(url, referer)
+                    val req = buildDownloadRequest(url, referer, userAgent)
                         .header("Range", "bytes=$start-$end")
                         .build()
                     client.newCall(req).execute().use { resp ->
@@ -530,9 +692,9 @@ class MediaDownloaderService(
         return runCatching {
             val resolver = context.contentResolver
             val (collection, relativePath) = when (option.formatType) {
-                MediaFormatType.MP4_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/ThreadPress"
-                MediaFormatType.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MUSIC}/ThreadPress"
-                MediaFormatType.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/ThreadPress"
+                MediaFormatType.MP4_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/GizmoDownloader"
+                MediaFormatType.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MUSIC}/GizmoDownloader"
+                MediaFormatType.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/GizmoDownloader"
             }
 
             val values = ContentValues().apply {
@@ -554,12 +716,40 @@ class MediaDownloaderService(
         }.getOrNull()
     }
 
-    private fun fetchText(url: String, userAgent: String): Pair<String, String> {
+    private fun probeUrlExists(url: String, referer: String?): Boolean {
+        return runCatching {
+            val req = buildDownloadRequest(url, referer, desktopUa)
+                .header("Range", "bytes=0-0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                resp.isSuccessful || resp.code == 206
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun resolveRedirectUrl(url: String, userAgent: String): String {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", "text/html,*/*")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                resp.request.url.toString()
+            }
+        }.getOrDefault(url)
+    }
+
+    internal fun fetchText(
+        url: String,
+        userAgent: String,
+        acceptHeader: String = "text/html,application/json,application/xhtml+xml;q=0.9,*/*;q=0.8",
+    ): Pair<String, String> {
         val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
-            .header("Accept", "text/html,application/json,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .header("Accept", acceptHeader)
             .header("Accept-Language", "en-US,en;q=0.9")
         if (!cookieHeader.isNullOrBlank()) {
             reqBuilder.header("Cookie", cookieHeader)
@@ -573,11 +763,50 @@ class MediaDownloaderService(
         }.getOrDefault(url to "")
     }
 
-    private fun buildDownloadRequest(url: String, referer: String?): Request.Builder {
+    private fun fetchTextWithBrowserNavHeaders(url: String, userAgent: String): Pair<String, String> {
         val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
         val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", mobileUa)
+            .header("User-Agent", userAgent)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
+            .header("Upgrade-Insecure-Requests", "1")
+        if (!cookieHeader.isNullOrBlank()) {
+            reqBuilder.header("Cookie", cookieHeader)
+        }
+        return runCatching {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                val text = if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                finalUrl to text
+            }
+        }.getOrDefault(url to "")
+    }
+
+    private fun fetchTextWithReferer(url: String, userAgent: String, referer: String): Pair<String, String> {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Referer", referer)
+            .header("Accept", "application/json,text/html,*/*")
+            .build()
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                val text = if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                finalUrl to text
+            }
+        }.getOrDefault(url to "")
+    }
+
+    private fun buildDownloadRequest(url: String, referer: String?, userAgent: String): Request.Builder {
+        val cookieHeader = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
             .header("Accept", "*/*")
         if (!referer.isNullOrBlank()) {
             reqBuilder.header("Referer", referer)
@@ -591,11 +820,12 @@ class MediaDownloaderService(
     private fun streamToFile(
         url: String,
         referer: String?,
+        userAgent: String,
         targetFile: File,
         onProgress: (Long, Long) -> Unit,
     ): Boolean {
         return runCatching {
-            client.newCall(buildDownloadRequest(url, referer).build()).execute().use { resp ->
+            client.newCall(buildDownloadRequest(url, referer, userAgent).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return false
                 val body = resp.body ?: return false
                 val total = body.contentLength()
@@ -631,7 +861,7 @@ class MediaDownloaderService(
         } else null
     }.getOrNull()
 
-    private fun extractJsonBlock(text: String, startIndex: Int): String? {
+    internal fun extractJsonBlock(text: String, startIndex: Int): String? {
         if (startIndex >= text.length || text[startIndex] != '{') return null
         var inStr = false
         var escaped = false

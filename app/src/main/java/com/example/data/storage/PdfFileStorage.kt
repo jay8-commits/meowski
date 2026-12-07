@@ -54,7 +54,7 @@ class PdfFileStorage(private val context: Context) {
                     put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
                     put(
                         MediaStore.Downloads.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_DOWNLOADS}/ThreadPress",
+                        "${Environment.DIRECTORY_DOWNLOADS}/GizmoDownloader",
                     )
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }

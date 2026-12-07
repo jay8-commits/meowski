@@ -639,7 +639,7 @@ class EditorialPdfGenerator(private val context: Context) {
             textSize = 8f
             typeface = sansTypeface
         }
-        canvas.drawText("ThreadPress · Offline PDF Transcript", marginX, footerY, leftPaint)
+        canvas.drawText("Gizmo Downloader · Offline PDF Transcript", marginX, footerY, leftPaint)
 
         val rightPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = mutedInk

@@ -253,7 +253,7 @@ fun PdfReaderScreen(
                                 viewModel.reExportToDownloads(pdf) { result ->
                                     when (result) {
                                         is DownloadExportResult.SavedToDownloads -> scope.launch {
-                                            snackbarHostState.showSnackbar("Saved copy to Downloads/ThreadPress.")
+                                            snackbarHostState.showSnackbar("Saved copy to Downloads/GizmoDownloader.")
                                         }
                                         is DownloadExportResult.RequiresSafSave -> {
                                             safLauncher.launch(result.suggestedFileName)

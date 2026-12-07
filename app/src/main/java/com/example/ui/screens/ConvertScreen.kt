@@ -848,7 +848,7 @@ fun ConvertScreen(
             // Minimalist Tip Footer
             item {
                 Text(
-                    text = "Tip: Share any conversation link directly from your AI app to ThreadPress for one-tap offline PDF export.",
+                    text = "Tip: Share any conversation link directly from your AI app to Gizmo Downloader for one-tap offline PDF export.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),

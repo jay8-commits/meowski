@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -54,17 +57,20 @@ import com.example.data.media.MediaPlatformParser
 import com.example.data.parser.ChatGptShareParser
 import com.example.ui.screens.ConvertScreen
 import com.example.ui.screens.DownloaderScreen
+import com.example.ui.screens.HarvesterScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.theme.EditorialBackdrop
 import com.example.ui.theme.ThreadPressTheme
 import com.example.ui.viewmodel.ConvertViewModel
 import com.example.ui.viewmodel.DownloaderViewModel
+import com.example.ui.viewmodel.HarvesterViewModel
 import com.example.ui.viewmodel.LibraryViewModel
 import com.example.ui.viewmodel.ThreadPressViewModelFactory
 
 const val ROUTE_CONVERT = "convert"
 const val ROUTE_MEDIA = "media"
+const val ROUTE_HARVESTER = "harvester"
 const val ROUTE_LIBRARY = "library"
 const val ROUTE_READER = "reader/{pdfId}"
 
@@ -81,6 +87,7 @@ class MainActivity : ComponentActivity() {
     private val viewModelFactory by lazy { ThreadPressViewModelFactory(application) }
     private val convertViewModel: ConvertViewModel by viewModels { viewModelFactory }
     private val downloaderViewModel: DownloaderViewModel by viewModels { viewModelFactory }
+    private val harvesterViewModel: HarvesterViewModel by viewModels { viewModelFactory }
     private val libraryViewModel: LibraryViewModel by viewModels { viewModelFactory }
     private val pendingRouteState = mutableStateOf<String?>(null)
 
@@ -91,9 +98,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             ThreadPressTheme {
-                ThreadPressApp(
+                GizmoDownloaderApp(
                     convertViewModel = convertViewModel,
                     downloaderViewModel = downloaderViewModel,
+                    harvesterViewModel = harvesterViewModel,
                     libraryViewModel = libraryViewModel,
                     pendingRoute = pendingRouteState.value,
                     onConsumePendingRoute = { pendingRouteState.value = null },
@@ -117,6 +125,10 @@ class MainActivity : ComponentActivity() {
                         convertViewModel.applySharedText(sharedText)
                         pendingRouteState.value = ROUTE_CONVERT
                     }
+                    looksLikeBulkFeedUrl(sharedText) -> {
+                        harvesterViewModel.pasteAndScrape(sharedText)
+                        pendingRouteState.value = ROUTE_HARVESTER
+                    }
                     MediaPlatformParser.extractMediaUrl(sharedText) != null -> {
                         downloaderViewModel.applySharedMediaUrl(sharedText)
                         pendingRouteState.value = ROUTE_MEDIA
@@ -128,12 +140,22 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun looksLikeBulkFeedUrl(text: String): Boolean {
+        val low = text.lowercase()
+        val isRedditSub = low.contains("reddit.com/r/") && !low.contains("/comments/")
+        val isYtFeed = (low.contains("youtube.com/@") || low.contains("youtube.com/channel/") ||
+            low.contains("youtube.com/playlist")) && !low.contains("/watch?v=")
+        val isTikTokProfile = low.contains("tiktok.com/@") && !low.contains("/video/")
+        return isRedditSub || isYtFeed || isTikTokProfile
+    }
 }
 
 @Composable
-fun ThreadPressApp(
+fun GizmoDownloaderApp(
     convertViewModel: ConvertViewModel,
     downloaderViewModel: DownloaderViewModel,
+    harvesterViewModel: HarvesterViewModel,
     libraryViewModel: LibraryViewModel,
     pendingRoute: String? = null,
     onConsumePendingRoute: () -> Unit = {},
@@ -173,6 +195,13 @@ fun ThreadPressApp(
                 testTag = "nav_tab_media",
             ),
             TopDestination(
+                route = ROUTE_HARVESTER,
+                labelRes = R.string.nav_harvester,
+                selectedIcon = Icons.Rounded.DynamicFeed,
+                unselectedIcon = Icons.Outlined.DynamicFeed,
+                testTag = "nav_tab_harvester",
+            ),
+            TopDestination(
                 route = ROUTE_LIBRARY,
                 labelRes = R.string.nav_library,
                 selectedIcon = Icons.Rounded.FolderCopy,
@@ -184,6 +213,7 @@ fun ThreadPressApp(
 
     val showTopLevelNav = currentRoute == ROUTE_CONVERT ||
         currentRoute == ROUTE_MEDIA ||
+        currentRoute == ROUTE_HARVESTER ||
         currentRoute == ROUTE_LIBRARY
 
     EditorialBackdrop {
@@ -231,7 +261,13 @@ fun ThreadPressApp(
                                                 contentDescription = stringResource(dest.labelRes),
                                             )
                                         },
-                                        label = { Text(stringResource(dest.labelRes)) },
+                                        label = {
+                                            Text(
+                                                text = stringResource(dest.labelRes),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         modifier = Modifier.testTag(dest.testTag),
                                     )
                                 }
@@ -276,7 +312,13 @@ fun ThreadPressApp(
                                             contentDescription = stringResource(dest.labelRes),
                                         )
                                     },
-                                    label = { Text(stringResource(dest.labelRes)) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(dest.labelRes),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     modifier = Modifier.testTag(dest.testTag),
                                 )
                             }
@@ -301,6 +343,13 @@ fun ThreadPressApp(
                         composable(ROUTE_MEDIA) {
                             DownloaderScreen(
                                 viewModel = downloaderViewModel,
+                                snackbarHostState = snackbarHostState,
+                            )
+                        }
+
+                        composable(ROUTE_HARVESTER) {
+                            HarvesterScreen(
+                                viewModel = harvesterViewModel,
                                 snackbarHostState = snackbarHostState,
                             )
                         }
