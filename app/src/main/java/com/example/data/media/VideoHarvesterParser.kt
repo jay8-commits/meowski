@@ -278,45 +278,127 @@ object VideoHarvesterParser {
         return authorName to items
     }
 
+    fun parseFacebookFeedHtml(html: String, baseUrl: String): Pair<String, List<HarvestedVideoItem>> {
+        val rawTitle = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities)?.trim()
+            ?.replace(Regex("""\s*[|\-–]\s*Facebook$""", RegexOption.IGNORE_CASE), "")
+            ?.ifBlank { null }
+            ?: "Facebook Videos"
+
+        val normalized = html
+            .replace("""\/""", "/")
+            .replace("\\u002F", "/", ignoreCase = true)
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("\\u003D", "=", ignoreCase = true)
+            .replace("&amp;", "&")
+
+        val items = mutableListOf<HarvestedVideoItem>()
+        val seenIds = mutableSetOf<String>()
+
+        fun addFbVideo(videoId: String, canonicalUrl: String, label: String) {
+            if (videoId.length < 6 || !seenIds.add(videoId)) return
+            items.add(
+                HarvestedVideoItem(
+                    id = "fb_$videoId",
+                    title = label.ifBlank { "Facebook Video ($videoId)" }.take(120),
+                    sourceUrl = canonicalUrl,
+                    directMediaUrl = null,
+                    platform = MediaPlatform.FACEBOOK,
+                )
+            )
+        }
+
+        // 1. Reel URLs (/reel/123456)
+        Regex("""https?://(?:www\.|m\.|mbasic\.|web\.)?facebook\.com/reel/(\d{6,})|"/reel/(\d{6,})""", RegexOption.IGNORE_CASE)
+            .findAll(normalized)
+            .forEach { m ->
+                val id = m.groupValues[1].ifBlank { m.groupValues[2] }
+                addFbVideo(id, "https://www.facebook.com/reel/$id/", "Facebook Reel ($id)")
+            }
+
+        // 2. Named page/profile videos (/PageName/videos/123456)
+        Regex("""https?://(?:www\.|m\.|mbasic\.|web\.)?facebook\.com/([A-Za-z0-9._-]+)/videos/(?:[^/"'\s<>]+/)?(\d{6,})|"/([A-Za-z0-9._-]+)/videos/(?:[^/"'\s<>]+/)?(\d{6,})""", RegexOption.IGNORE_CASE)
+            .findAll(normalized)
+            .forEach { m ->
+                val page = m.groupValues[1].ifBlank { m.groupValues[3] }
+                val id = m.groupValues[2].ifBlank { m.groupValues[4] }
+                if (!page.equals("plugins", true) && !page.equals("rsrc.php", true)) {
+                    addFbVideo(id, "https://www.facebook.com/$page/videos/$id/", "Facebook Video ($id)")
+                }
+            }
+
+        // 3. Watch / video.php URLs (/watch/?v=123456)
+        Regex("""(?:facebook\.com)?/(?:watch/?\?v=|video\.php\?v=|videos/)(\d{6,})""", RegexOption.IGNORE_CASE)
+            .findAll(normalized)
+            .forEach { m ->
+                val id = m.groupValues[1]
+                addFbVideo(id, "https://www.facebook.com/watch/?v=$id", "Facebook Video ($id)")
+            }
+
+        return rawTitle to items
+    }
+
     fun parseGenericHtmlVideos(html: String, baseUrl: String): Pair<String, List<HarvestedVideoItem>> {
+        val platform = MediaPlatformParser.detectPlatform(baseUrl)
+        if (platform == MediaPlatform.FACEBOOK) {
+            return parseFacebookFeedHtml(html, baseUrl)
+        }
+
         val pageTitle = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities)?.trim()
             ?: "Scraped Page"
+
+        val normalizedHtml = html
+            .replace("""\/""", "/")
+            .replace("\\u002F", "/", ignoreCase = true)
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("\\u003D", "=", ignoreCase = true)
+            .replace("&amp;", "&")
 
         val items = mutableListOf<HarvestedVideoItem>()
         val seen = mutableSetOf<String>()
 
         fun addItem(rawUrl: String?, directUrl: String?, title: String, thumb: String = "") {
             val cleaned = MediaPlatformParser.cleanEscapedUrl(resolveRelativeUrl(rawUrl, baseUrl)) ?: return
-            if (cleaned.contains(".m3u8", true) || cleaned.contains("blob:", true)) return
-            if (!seen.add(cleaned)) return
-            val platform = MediaPlatformParser.detectPlatform(cleaned)
+            val low = cleaned.lowercase(Locale.US)
+            if (low.contains(".m3u8") || low.contains(".mpd") || low.contains("blob:") ||
+                low.contains("mime=audio") || low.contains("bytestart=") || low.contains("byteend=") ||
+                low.contains("ump=1") || low.contains("sabr=1") || low.contains("rsrc.php")
+            ) {
+                return
+            }
+            val canonical = canonicalizePostUrl(cleaned)
+            if (!seen.add(canonical)) return
+            val detected = MediaPlatformParser.detectPlatform(canonical)
             items.add(
                 HarvestedVideoItem(
-                    id = "html_${items.size}_${cleaned.hashCode()}",
+                    id = "html_${items.size}_${canonical.hashCode()}",
                     title = title.ifBlank { "Video ${items.size + 1}" }.take(120),
-                    sourceUrl = cleaned,
+                    sourceUrl = canonical,
                     directMediaUrl = directUrl?.let { MediaPlatformParser.cleanEscapedUrl(resolveRelativeUrl(it, baseUrl)) },
                     thumbnailUrl = MediaPlatformParser.cleanEscapedUrl(resolveRelativeUrl(thumb, baseUrl)).orEmpty(),
-                    platform = platform,
+                    platform = detected,
                 )
             )
         }
 
-        // 1. Direct MP4/video URLs inside HTML attributes or scripts
-        val directMp4Re = Regex("""https?://[^"'\s\\<>]+\.(?:mp4|m4v|webm)(?:\?[^"'\s\\<>]*)?""", RegexOption.IGNORE_CASE)
-        for (m in directMp4Re.findAll(html)) {
-            addItem(m.value, m.value, "Direct Video ${items.size + 1}")
-        }
-
-        // 2. Social/video post links (TikTok, IG reels, FB reels/watch, YouTube watch/shorts, Pinterest pins, X status, Vimeo)
+        // 1. Social/video post links FIRST (TikTok, IG reels, FB reels/watch, YouTube watch/shorts, Pinterest pins, X status, Vimeo)
         val linkRe = Regex(
-            """href=["']([^"']*(?:/watch\?v=[A-Za-z0-9_-]{11}|/shorts/[A-Za-z0-9_-]{11}|/@[^/"']+/video/\d+|/(?:reel|reels|tv)/[A-Za-z0-9_-]+|/pin/\d+|/status/\d+|vimeo\.com/\d+)[^"']*)["']""",
+            """href=["']([^"']*(?:/watch\?v=[A-Za-z0-9_-]{11}|/shorts/[A-Za-z0-9_-]{11}|/@[^/"']+/video/\d+|/(?:reel|reels|tv|p)/[A-Za-z0-9_-]+|/facebook\.com/watch/\?v=\d+|/videos/\d+|/pin/[A-Za-z0-9_-]+|/status/\d+|vimeo\.com/\d+)[^"']*)["']""",
             RegexOption.IGNORE_CASE,
         )
-        for (m in linkRe.findAll(html)) {
+        for (m in linkRe.findAll(normalizedHtml)) {
             val href = m.groupValues[1]
             addItem(href, null, "Discovered Video ${items.size + 1}")
+        }
+
+        // 2. Direct MP4/video URLs ONLY for non-social websites (avoid random suggested/ad scripts on IG/TikTok/X/YouTube)
+        val isSocialSite = platform != MediaPlatform.OTHER && platform != MediaPlatform.VIMEO && platform != MediaPlatform.STREAMABLE
+        if (!isSocialSite) {
+            val directMp4Re = Regex("""https?://[^"'\s\\<>]+\.(?:mp4|m4v|webm)(?:\?[^"'\s\\<>]*)?""", RegexOption.IGNORE_CASE)
+            for (m in directMp4Re.findAll(normalizedHtml)) {
+                addItem(m.value, m.value, "Direct Video ${items.size + 1}")
+            }
         }
 
         return pageTitle to items
@@ -331,9 +413,19 @@ object VideoHarvesterParser {
 
         for ((idx, itemVal) in arr.withIndex()) {
             val obj = itemVal as? JsonVal.Obj ?: continue
-            val src = obj.str("sourceUrl").orEmpty().trim()
-            if (!src.startsWith("http") || !seen.add(src)) continue
-            val direct = obj.str("directMediaUrl").orEmpty().trim().takeIf { it.startsWith("http") }
+            val rawSrc = obj.str("sourceUrl").orEmpty().trim()
+            if (!rawSrc.startsWith("http")) continue
+            val src = canonicalizePostUrl(rawSrc)
+            val dedupeKey = MediaPlatformParser.extractFacebookVideoId(src)?.let { "fb:$it" } ?: src
+            if (!seen.add(dedupeKey)) continue
+            val direct = obj.str("directMediaUrl").orEmpty().trim().takeIf { dir ->
+                val low = dir.lowercase(Locale.US)
+                dir.startsWith("http") &&
+                    !low.contains(".jpg") && !low.contains(".jpeg") &&
+                    !low.contains(".png") && !low.contains(".webp") &&
+                    !low.contains("mime=audio") && !low.contains("bytestart=") &&
+                    !low.contains("ump=1") && !low.contains("sabr=1")
+            }
             val title = obj.str("title").orEmpty().trim().ifBlank { "Scraped Video ${idx + 1}" }
             val thumb = obj.str("thumbnailUrl").orEmpty().trim()
             val duration = obj.str("durationLabel").orEmpty().trim()
@@ -351,6 +443,29 @@ object VideoHarvesterParser {
             )
         }
         return pageTitle to items
+    }
+
+    internal fun canonicalizePostUrl(url: String): String {
+        val platform = MediaPlatformParser.detectPlatform(url)
+        if (platform == MediaPlatform.FACEBOOK) {
+            val fbId = MediaPlatformParser.extractFacebookVideoId(url)
+            if (fbId != null) {
+                return when {
+                    url.contains("/reel/", ignoreCase = true) -> "https://www.facebook.com/reel/$fbId/"
+                    url.contains("/videos/", ignoreCase = true) -> {
+                        val pageMatch = Regex("""facebook\.com/([A-Za-z0-9._-]+)/videos/""", RegexOption.IGNORE_CASE).find(url)
+                        val page = pageMatch?.groupValues?.getOrNull(1)
+                        if (!page.isNullOrBlank() && !page.equals("watch", true)) {
+                            "https://www.facebook.com/$page/videos/$fbId/"
+                        } else {
+                            "https://www.facebook.com/watch/?v=$fbId"
+                        }
+                    }
+                    else -> "https://www.facebook.com/watch/?v=$fbId"
+                }
+            }
+        }
+        return url
     }
 
     private fun resolveRelativeUrl(raw: String?, baseUrl: String): String? {

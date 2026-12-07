@@ -484,27 +484,44 @@ class MediaDownloaderService(
             resolveRedirectUrl(url, desktopUa)
         } else {
             url
-        }
+        }.let(::unwrapFacebookLoginNext)
 
-        val candidates = mutableListOf(expanded)
-        if (expanded.contains("www.facebook.com", true)) {
-            candidates.add(expanded.replace("www.facebook.com", "m.facebook.com", ignoreCase = true))
-            candidates.add(expanded.replace("www.facebook.com", "mbasic.facebook.com", ignoreCase = true))
-        }
-        val encoded = runCatching { URLEncoder.encode(expanded, "UTF-8") }.getOrNull()
+        val wwwUrl = expanded
+            .replace("https://m.facebook.com", "https://www.facebook.com", ignoreCase = true)
+            .replace("https://mbasic.facebook.com", "https://www.facebook.com", ignoreCase = true)
+            .replace("https://web.facebook.com", "https://www.facebook.com", ignoreCase = true)
+        val fbId = MediaPlatformParser.extractFacebookVideoId(wwwUrl)
+        val candidates = mutableListOf(wwwUrl, expanded)
+        val encoded = runCatching { URLEncoder.encode(wwwUrl, "UTF-8") }.getOrNull()
         if (encoded != null) {
             candidates.add("https://www.facebook.com/plugins/video.php?href=$encoded&show_text=0")
+        }
+        if (fbId != null) {
+            candidates.add("https://www.facebook.com/watch/?v=$fbId")
+        }
+        if (wwwUrl.contains("www.facebook.com", true)) {
+            candidates.add(wwwUrl.replace("www.facebook.com", "m.facebook.com", ignoreCase = true))
+            candidates.add(wwwUrl.replace("www.facebook.com", "mbasic.facebook.com", ignoreCase = true))
         }
 
         for (target in candidates.distinct()) {
             val (finalUrl, html) = fetchTextWithBrowserNavHeaders(target, desktopUa)
+            val cleanedFinal = unwrapFacebookLoginNext(finalUrl)
             if (html.isNotBlank()) {
-                MediaPlatformParser.parseSocialHtml(html, finalUrl, MediaPlatform.FACEBOOK)?.let {
+                val hintUrl = if (cleanedFinal.contains("plugins/video.php", true)) wwwUrl else cleanedFinal
+                MediaPlatformParser.parseSocialHtml(html, hintUrl, MediaPlatform.FACEBOOK)?.let {
                     return MediaResolveOutcome.Success(it)
                 }
             }
         }
-        return MediaResolveOutcome.NeedsWebExtraction(expanded, MediaPlatform.FACEBOOK)
+        return MediaResolveOutcome.NeedsWebExtraction(wwwUrl, MediaPlatform.FACEBOOK)
+    }
+
+    private fun unwrapFacebookLoginNext(url: String): String {
+        if (!url.contains("facebook.com/login", ignoreCase = true)) return url
+        val nextParam = Regex("""[?&]next=([^&]+)""").find(url)?.groupValues?.getOrNull(1) ?: return url
+        val decoded = runCatching { java.net.URLDecoder.decode(nextParam, "UTF-8") }.getOrNull()
+        return if (!decoded.isNullOrBlank() && decoded.startsWith("http")) decoded else url
     }
 
     private fun resolveTwitterX(url: String): MediaResolveOutcome {
@@ -1146,7 +1163,7 @@ class MediaDownloaderService(
         return builder
     }
 
-    private fun resolveRedirectUrl(url: String, userAgent: String): String {
+    internal fun resolveRedirectUrl(url: String, userAgent: String): String {
         return runCatching {
             val req = buildSessionRequest(url, userAgent, "text/html,*/*").build()
             client.newCall(req).execute().use { resp ->
@@ -1172,7 +1189,7 @@ class MediaDownloaderService(
         }.getOrDefault(url to "")
     }
 
-    private fun fetchTextWithBrowserNavHeaders(url: String, userAgent: String): Pair<String, String> {
+    internal fun fetchTextWithBrowserNavHeaders(url: String, userAgent: String): Pair<String, String> {
         val reqBuilder = buildSessionRequest(
             url,
             userAgent,

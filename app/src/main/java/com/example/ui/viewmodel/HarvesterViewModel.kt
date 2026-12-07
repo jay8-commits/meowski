@@ -3,13 +3,17 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.media.HarvesterScrapeOutcome
+import com.example.data.media.MediaPlatformParser
 import com.example.data.media.VideoHarvesterParser
 import com.example.data.media.VideoHarvesterService
 import com.example.domain.model.HarvestItemStatus
 import com.example.domain.model.HarvestQualityPreset
 import com.example.domain.model.HarvestedVideoItem
 import com.example.domain.model.HarvesterState
+import com.example.domain.model.MediaPlatform
+import com.example.domain.model.ResolvedMediaInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,6 +50,10 @@ class HarvesterViewModel(
     private val _state = MutableStateFlow<HarvesterState>(HarvesterState.Idle)
     val state: StateFlow<HarvesterState> = _state.asStateFlow()
 
+    private val _pendingWebExtract = MutableStateFlow<Pair<String, MediaPlatform>?>(null)
+    val pendingWebExtract: StateFlow<Pair<String, MediaPlatform>?> = _pendingWebExtract.asStateFlow()
+
+    private var webExtractDeferred: CompletableDeferred<ResolvedMediaInfo?>? = null
     private var lastAutoScrapedUrl: String? = null
     private var batchJob: Job? = null
 
@@ -90,6 +98,8 @@ class HarvesterViewModel(
 
     fun clearUrl() {
         batchJob?.cancel()
+        webExtractDeferred?.complete(null)
+        _pendingWebExtract.value = null
         _urlInput.value = ""
         lastAutoScrapedUrl = null
         _state.value = HarvesterState.Idle
@@ -301,6 +311,9 @@ class HarvesterViewModel(
                                     it.copy(status = HarvestItemStatus.MUXING, progress = null)
                                 }
                             },
+                            onNeedsWebExtraction = { extractUrl, extractPlatform ->
+                                requestSilentWebExtraction(extractUrl, extractPlatform)
+                            },
                         )
                         savedCount++
                         updateItem(item.id) {
@@ -348,6 +361,37 @@ class HarvesterViewModel(
     fun cancelBatchHarvest() {
         batchJob?.cancel()
         batchJob = null
+        webExtractDeferred?.complete(null)
+        _pendingWebExtract.value = null
+    }
+
+    private suspend fun requestSilentWebExtraction(url: String, platform: MediaPlatform): ResolvedMediaInfo? {
+        webExtractDeferred?.cancel()
+        val deferred = CompletableDeferred<ResolvedMediaInfo?>()
+        webExtractDeferred = deferred
+        _pendingWebExtract.value = url to platform
+        return try {
+            deferred.await()
+        } finally {
+            if (_pendingWebExtract.value?.first == url) {
+                _pendingWebExtract.value = null
+            }
+            if (webExtractDeferred === deferred) {
+                webExtractDeferred = null
+            }
+        }
+    }
+
+    fun onItemWebExtracted(jsonPayload: String, resolvedUrl: String?) {
+        val sourceUrl = resolvedUrl ?: _pendingWebExtract.value?.first.orEmpty()
+        val parsed = MediaPlatformParser.parseBridgeMediaJson(jsonPayload, sourceUrl)
+        webExtractDeferred?.complete(parsed)
+        _pendingWebExtract.value = null
+    }
+
+    fun onItemWebExtractionError() {
+        webExtractDeferred?.complete(null)
+        _pendingWebExtract.value = null
     }
 
     fun backToSelection() {

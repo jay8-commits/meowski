@@ -50,6 +50,11 @@ object MediaPlatformParser {
         RegexOption.IGNORE_CASE,
     )
 
+    private val fbVideoIdRegex = Regex(
+        """(?:/reel/|/videos/(?:[^/?#]+/)?|[?&]v=|[?&]story_fbid=)(\d{6,})""",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun extractMediaUrl(rawInput: String): String? {
         val trimmed = rawInput.trim()
         val match = mediaUrlRegex.find(trimmed) ?: directMediaFileRegex.find(trimmed) ?: return null
@@ -90,6 +95,9 @@ object MediaPlatformParser {
 
     fun extractInstagramShortcode(url: String): String? =
         igShortcodeRegex.find(url)?.groupValues?.getOrNull(1)
+
+    fun extractFacebookVideoId(url: String): String? =
+        fbVideoIdRegex.find(url)?.groupValues?.getOrNull(1)
 
     fun parseYouTubePlayerJson(
         json: String,
@@ -1203,33 +1211,18 @@ object MediaPlatformParser {
             Regex("""<(?:video|source)[^>]+src=["']([^"']+\.mp4[^"']*)["']""", RegexOption.IGNORE_CASE),
             Regex("""/video_redirect/\?src=([^"'&\s<>]+)""", RegexOption.IGNORE_CASE),
         )
-        for (re in hdPatterns) {
-            re.findAll(normalizedHtml).forEach { m ->
-                val raw = m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value
-                val maybeDecoded = if (m.value.contains("/video_redirect/", ignoreCase = true)) {
-                    runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-                } else raw
-                addVideo(maybeDecoded, "MP4 HD (No Watermark)", "HD")
-            }
-        }
-
         val sdPatterns = listOf(
             Regex(""""browser_native_sd_url"\s*:\s*"([^"]+)""""),
             Regex(""""playable_url"\s*:\s*"([^"]+)""""),
             Regex(""""sd_src_no_ratelimit"\s*:\s*"([^"]+)""""),
             Regex(""""sd_src"\s*:\s*"([^"]+)""""),
         )
-        for (re in sdPatterns) {
-            re.findAll(html).forEach { m ->
-                val raw = m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value
-                addVideo(raw, "MP4 Standard (No Watermark)", "SD")
-            }
-        }
+        val cdnCatchAllRegex = Regex("""https?://[^"'\s\\<>]+\.(?:cdninstagram\.com|fbcdn\.net)/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*""")
 
-        // Facebook DASH manifest (handles mimeType on either <AdaptationSet> or <Representation>)
-        if (platform == MediaPlatform.FACEBOOK) {
-            val dashMatch = Regex(""""dash_manifest"\s*:\s*"((?:[^"\\]|\\.)+)"""").find(html)
-            if (dashMatch != null) {
+        fun extractDashFromSlice(rawSlice: String) {
+            if (platform != MediaPlatform.FACEBOOK) return
+            val dashMatches = Regex(""""dash_manifest"\s*:\s*"((?:[^"\\]|\\.)+)"""").findAll(rawSlice)
+            for (dashMatch in dashMatches) {
                 val manifestXml = unescapeJsonString(dashMatch.groupValues[1])
 
                 val audioUrl = Regex(
@@ -1278,15 +1271,96 @@ object MediaPlatformParser {
             }
         }
 
-        // Catch-all CDN MP4 scan (runs after DASH manifest so paired audio URLs aren't shadowed)
-        Regex("""https?://[^"'\s\\<>]+\.(?:cdninstagram\.com|fbcdn\.net)/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*""")
-            .findAll(normalizedHtml)
-            .forEach { m ->
+        fun extractFromSlice(rawSlice: String, normSlice: String) {
+            for (re in hdPatterns) {
+                re.findAll(normSlice).forEach { m ->
+                    val raw = m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value
+                    val maybeDecoded = if (m.value.contains("/video_redirect/", ignoreCase = true)) {
+                        runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+                    } else raw
+                    addVideo(maybeDecoded, "MP4 HD (No Watermark)", "HD")
+                }
+            }
+            for (re in sdPatterns) {
+                re.findAll(normSlice).forEach { m ->
+                    val raw = m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value
+                    addVideo(raw, "MP4 Standard (No Watermark)", "SD")
+                }
+            }
+            extractDashFromSlice(rawSlice)
+            cdnCatchAllRegex.findAll(normSlice).forEach { m ->
                 addVideo(m.value, "MP4 HD (No Watermark)", "HD")
             }
+        }
 
+        // Scope extraction around the requested Facebook video ID or Instagram shortcode first
+        // so "More Reels" / suggested sidebar videos on the same HTML page never hijack options[0].
+        val targetId = when (platform) {
+            MediaPlatform.FACEBOOK -> extractFacebookVideoId(sourceUrl)
+            MediaPlatform.INSTAGRAM -> extractInstagramShortcode(sourceUrl)
+            else -> null
+        }
+        if (targetId != null) {
+            val escapedId = Regex.escape(targetId)
+            val anchorRe = Regex("""(?:"(?:id|video_id|videoId|shortcode|strong_id__)"\s*:\s*"$escapedId"|/$escapedId(?:[/?#"\\]|$))""")
+            val siblingBoundaryRe = Regex("""(?:"(?:id|video_id|videoId|shortcode|strong_id__)"\s*:\s*"(?!$escapedId")[A-Za-z0-9_-]{6,}"|</script>)""", RegexOption.IGNORE_CASE)
+
+            fun scanBoundedMatches(sourceHtml: String, isAlreadyNormalized: Boolean) {
+                for (m in anchorRe.findAll(sourceHtml)) {
+                    val fwdLimit = (m.range.last + 4000).coerceAtMost(sourceHtml.length)
+                    val nextSibling = siblingBoundaryRe.find(sourceHtml, m.range.last + 1)
+                    val fwdEnd = minOf(fwdLimit, nextSibling?.range?.first ?: fwdLimit)
+
+                    fun sliceAndRun(startIdx: Int, endIdx: Int) {
+                        if (endIdx <= startIdx) return
+                        val chunk = sourceHtml.substring(startIdx, endIdx)
+                        if (isAlreadyNormalized) {
+                            val rawStart = startIdx.coerceAtMost(html.length)
+                            val rawEnd = endIdx.coerceAtMost(html.length)
+                            extractFromSlice(
+                                rawSlice = if (rawEnd > rawStart) html.substring(rawStart, rawEnd) else chunk,
+                                normSlice = chunk,
+                            )
+                        } else {
+                            val normChunk = chunk
+                                .replace("""\/""", "/")
+                                .replace("\\u002F", "/", ignoreCase = true)
+                                .replace("\\u0026", "&", ignoreCase = true)
+                                .replace("\\u003D", "=", ignoreCase = true)
+                                .replace("\\u0025", "%", ignoreCase = true)
+                                .replace("\\u003A", ":", ignoreCase = true)
+                                .replace("&amp;", "&")
+                            extractFromSlice(rawSlice = chunk, normSlice = normChunk)
+                        }
+                    }
+
+                    // 1. Prefer forward fields inside the same video object / script
+                    sliceAndRun(m.range.first, fwdEnd)
+
+                    // 2. If nothing followed the ID, check backward inside the same object (never crossing a sibling ID or </script>)
+                    if (options.isEmpty()) {
+                        val bwdFloor = (m.range.first - 2500).coerceAtLeast(0)
+                        val prevBoundary = siblingBoundaryRe.findAll(sourceHtml.substring(bwdFloor, m.range.first))
+                            .lastOrNull()?.let { bwdFloor + it.range.last + 1 } ?: bwdFloor
+                        sliceAndRun(prevBoundary, fwdEnd)
+                    }
+                }
+            }
+
+            scanBoundedMatches(normalizedHtml, isAlreadyNormalized = true)
+            if (platform == MediaPlatform.FACEBOOK && options.isEmpty()) {
+                scanBoundedMatches(html, isAlreadyNormalized = false)
+            }
+        }
+
+        // OpenGraph tags always belong to the requested main post itself
         listOf("og:video:secure_url", "og:video:url", "og:video").forEach { prop ->
             extractOgMeta(html, prop)?.let { addVideo(it, "MP4 Video (No Watermark)", "MP4") }
+        }
+
+        // Fallback to full-HTML scan only if target-ID-scoped + OG extraction produced no streams
+        if (options.isEmpty()) {
+            extractFromSlice(html, normalizedHtml)
         }
 
         // Pinterest / Instagram / Threads original image fallback

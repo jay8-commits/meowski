@@ -92,6 +92,7 @@ import com.example.domain.model.HarvestQualityPreset
 import com.example.domain.model.HarvestedVideoItem
 import com.example.domain.model.HarvesterState
 import com.example.ui.components.HarvesterWebScraperDialog
+import com.example.ui.components.MediaWebExtractorDialog
 import com.example.ui.viewmodel.HarvesterViewModel
 import kotlinx.coroutines.launch
 
@@ -127,14 +128,30 @@ fun HarvesterScreen(
     val webState = state as? HarvesterState.NeedsWebScrape
     var liveScrapedCount by remember(webState?.url) { mutableIntStateOf(0) }
     if (webState != null) {
-        HarvesterWebScraperDialog(
-            url = webState.url,
-            targetCount = webState.targetCount,
-            onHarvested = { json, resolved -> viewModel.onWebScrapeFinished(json, resolved) },
-            onProgressUpdate = { liveScrapedCount = it },
-            onError = { msg -> viewModel.onWebScrapeError(msg) },
-            onDismiss = { viewModel.cancelWebScrape() },
-        )
+        androidx.compose.runtime.key(webState.url) {
+            HarvesterWebScraperDialog(
+                url = webState.url,
+                targetCount = webState.targetCount,
+                onHarvested = { json, resolved -> viewModel.onWebScrapeFinished(json, resolved) },
+                onProgressUpdate = { liveScrapedCount = it },
+                onError = { msg -> viewModel.onWebScrapeError(msg) },
+                onDismiss = { viewModel.cancelWebScrape() },
+            )
+        }
+    }
+
+    val pendingWebExtract by viewModel.pendingWebExtract.collectAsStateWithLifecycle()
+    val extractPair = pendingWebExtract
+    if (extractPair != null) {
+        androidx.compose.runtime.key(extractPair.first) {
+            MediaWebExtractorDialog(
+                url = extractPair.first,
+                platform = extractPair.second,
+                onExtracted = { json, resolved -> viewModel.onItemWebExtracted(json, resolved) },
+                onError = { viewModel.onItemWebExtractionError() },
+                onDismiss = { viewModel.onItemWebExtractionError() },
+            )
+        }
     }
 
     fun pasteFromClipboard() {

@@ -198,13 +198,43 @@ object MediaDomScripts {
                 { re: /https:\/\/video\.twimg\.com\/[^"'\s\\]+\.mp4[^"'\s\\]*/g, label: 'X Video (MP4)', type: 'video' }
               ];
 
-              patterns.forEach(function(p) {
-                var match;
-                while ((match = p.re.exec(html)) !== null) {
-                  var val = match[1] || match[0];
-                  addCandidate(candidates, seen, val, p.label, p.type);
+              function scanSlice(sliceText) {
+                patterns.forEach(function(p) {
+                  p.re.lastIndex = 0;
+                  var match;
+                  while ((match = p.re.exec(sliceText)) !== null) {
+                    var val = match[1] || match[0];
+                    addCandidate(candidates, seen, val, p.label, p.type);
+                  }
+                });
+              }
+
+              var beforeCount = candidates.length;
+              var curHref = window.location.href || '';
+              var fbTarget = curHref.match(/(?:\/reel\/|\/videos\/(?:[^/?#]+\/)?|[?&]v=)(\d{6,})/i);
+              var igTarget = curHref.match(/instagram\.com\/(?:[^\/]+\/)?(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i);
+              var targetToken = (fbTarget && fbTarget[1]) || (igTarget && igTarget[1]) || '';
+              if (targetToken) {
+                var pos = html.indexOf(targetToken);
+                var hits = 0;
+                while (pos !== -1 && hits < 5) {
+                  var fwdEnd = Math.min(html.length, pos + 3500);
+                  var scriptClose = html.indexOf('</script>', pos);
+                  if (scriptClose !== -1 && scriptClose < fwdEnd) fwdEnd = scriptClose;
+                  scanSlice(html.slice(pos, fwdEnd));
+                  if (candidates.length === beforeCount) {
+                    var bwdStart = Math.max(0, pos - 1200);
+                    var scriptOpen = html.lastIndexOf('<script', pos);
+                    if (scriptOpen !== -1 && scriptOpen > bwdStart) bwdStart = scriptOpen;
+                    scanSlice(html.slice(bwdStart, fwdEnd));
+                  }
+                  hits++;
+                  pos = html.indexOf(targetToken, pos + targetToken.length);
                 }
-              });
+              }
+              if (candidates.length === beforeCount) {
+                scanSlice(html);
+              }
             }
 
             // 5. Auto-dismiss consent overlays & auto-play muted video so MSE / videoplayback fires
@@ -293,19 +323,71 @@ object MediaDomScripts {
             }
           }
 
+          function isJunkMediaUrl(u) {
+            var low = String(u || '').toLowerCase();
+            return low.indexOf('.m3u8') !== -1 ||
+              low.indexOf('.mpd') !== -1 ||
+              low.indexOf('.jpg') !== -1 ||
+              low.indexOf('.jpeg') !== -1 ||
+              low.indexOf('.png') !== -1 ||
+              low.indexOf('.webp') !== -1 ||
+              low.indexOf('.gif') !== -1 ||
+              low.indexOf('.css') !== -1 ||
+              low.indexOf('.js?') !== -1 ||
+              low.indexOf('mime=audio') !== -1 ||
+              low.indexOf('bytestart=') !== -1 ||
+              low.indexOf('byteend=') !== -1 ||
+              low.indexOf('ump=1') !== -1 ||
+              low.indexOf('sabr=1') !== -1 ||
+              low.indexOf('rsrc.php') !== -1;
+          }
+
+          function canonicalizeSocialUrl(u) {
+            var low = u.toLowerCase();
+            if (low.indexOf('facebook.com') !== -1 || low.indexOf('fb.com') !== -1) {
+              var mReel = u.match(/\/reel\/(\d{6,})/i);
+              if (mReel) return 'https://www.facebook.com/reel/' + mReel[1] + '/';
+              var mPageVid = u.match(/facebook\.com\/([A-Za-z0-9._-]+)\/videos\/(?:[^\/?#]+\/)?(\d{6,})/i);
+              if (mPageVid && mPageVid[1].toLowerCase() !== 'watch') {
+                return 'https://www.facebook.com/' + mPageVid[1] + '/videos/' + mPageVid[2] + '/';
+              }
+              var mWatch = u.match(/(?:[?&]v=|\/videos\/|\/video\.php\?v=)(\d{6,})/i);
+              if (mWatch) return 'https://www.facebook.com/watch/?v=' + mWatch[1];
+            }
+            if (low.indexOf('instagram.com') !== -1) {
+              var mIg = u.match(/instagram\.com\/(?:[^\/]+\/)?(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i);
+              if (mIg) return 'https://www.instagram.com/' + (mIg[1].toLowerCase() === 'reels' ? 'reel' : mIg[1].toLowerCase()) + '/' + mIg[2] + '/';
+            }
+            return u;
+          }
+
           try {
             var results = [];
             var seen = {};
             var host = (window.location.hostname || '').toLowerCase();
+            var isSocialHost = /(?:facebook\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com|reddit\.com|pinterest\.|threads\.)/.test(host);
+
+            // Auto-dismiss blocking cookie/login overlay on Facebook/YouTube so public feed links stay visible
+            try {
+              var closeBtns = document.querySelectorAll('div[role="dialog"] [aria-label="Close"], div[role="dialog"] [aria-label="Decline optional cookies"], form[action*="consent"] button');
+              for (var c = 0; c < closeBtns.length; c++) {
+                if (typeof closeBtns[c].click === 'function') closeBtns[c].click();
+              }
+            } catch (e) {}
 
             function addItem(url, directUrl, title, thumb, duration) {
-              var u = absUrl(url);
+              var rawU = absUrl(url);
+              if (!rawU || isJunkMediaUrl(rawU)) return;
+              var u = canonicalizeSocialUrl(rawU);
               var d = directUrl ? absUrl(directUrl) : '';
-              var key = u || d;
+              if (d && isJunkMediaUrl(d)) d = '';
+              var key = u;
+              var fbIdMatch = u.match(/(?:\/reel\/|\/videos\/|[?&]v=)(\d{6,})/);
+              if (fbIdMatch) key = 'fb:' + fbIdMatch[1];
               if (!key || seen[key]) return;
               seen[key] = true;
               results.push({
-                sourceUrl: u || d,
+                sourceUrl: u,
                 directMediaUrl: d || '',
                 title: (title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Scraped Video',
                 thumbnailUrl: thumb ? absUrl(thumb) : '',
@@ -313,30 +395,8 @@ object MediaDomScripts {
               });
             }
 
-            // 1. Sniffed network direct MP4 streams
-            if (Array.isArray(window.__gdSniffed)) {
-              window.__gdSniffed.forEach(function(s, idx) {
-                if (s && s.url && s.type !== 'image') {
-                  addItem(s.url, s.url, (document.title || 'Video') + ' #' + (idx + 1), '', '');
-                }
-              });
-            }
-
-            // 2. Direct <video> elements on page
-            document.querySelectorAll('video').forEach(function(v, idx) {
-              var src = v.currentSrc || v.src || v.getAttribute('src');
-              if (!src) {
-                var sEl = v.querySelector('source[src]');
-                if (sEl) src = sEl.getAttribute('src');
-              }
-              if (src && src.indexOf('http') === 0 && src.indexOf('.m3u8') === -1) {
-                var poster = v.getAttribute('poster') || '';
-                addItem(src, src, v.getAttribute('aria-label') || v.title || ('Embedded Video ' + (idx + 1)), poster, '');
-              }
-            });
-
-            // 3. Video post anchors across YouTube, TikTok, Instagram, Facebook, Pinterest, X, Reddit, Vimeo, or direct .mp4 links
-            var videoPathRe = /(\/watch\?v=|youtube\.com\/shorts\/|youtu\.be\/|tiktok\.com\/@[^\/]+\/video\/|instagram\.com\/(?:reel|reels|p|tv)\/|facebook\.com\/(?:reel|watch|[^\/]+\/videos)\/|fb\.watch\/|pinterest\.com\/pin\/|x\.com\/[^\/]+\/status\/|twitter\.com\/[^\/]+\/status\/|reddit\.com\/r\/[^\/]+\/comments\/|vimeo\.com\/\d+|streamable\.com\/[A-Za-z0-9]+|\.(?:mp4|webm|mov|m4v)(?:\?|$))/i;
+            // 1. Canonical video post anchors FIRST (handles YouTube, TikTok, Instagram, Facebook, Pinterest, X, Reddit, Vimeo, or direct .mp4 links)
+            var videoPathRe = /(\/watch\?v=|youtube\.com\/shorts\/|youtu\.be\/|tiktok\.com\/@[^\/]+\/video\/|instagram\.com\/(?:[^\/]+\/)?(?:reel|reels|p|tv)\/|facebook\.com\/(?:reel\/\d+|watch\/?\?v=\d+|video\.php\?v=\d+|[^\/]+\/videos\/|videos\/\d+)|fb\.watch\/|pinterest\.[^\/]+\/pin\/|x\.com\/[^\/]+\/status\/\d+|twitter\.com\/[^\/]+\/status\/\d+|reddit\.com\/r\/[^\/]+\/comments\/|vimeo\.com\/\d+|streamable\.com\/[A-Za-z0-9]+|\.(?:mp4|webm|mov|m4v)(?:\?|$))/i;
 
             document.querySelectorAll('a[href]').forEach(function(a) {
               var href = absUrl(a.getAttribute('href'));
@@ -351,6 +411,47 @@ object MediaDomScripts {
               var isDirectMp4 = /\.(?:mp4|m4v)(?:\?|$)/i.test(href);
               addItem(href, isDirectMp4 ? href : '', label, thumb, '');
             });
+
+            // 2. Facebook DOM/JSON reel & video permalinks (m.facebook.com often attaches permalinks in hydrated HTML instead of <a> tags)
+            if (host.indexOf('facebook.com') !== -1) {
+              var rawHtml = (document.documentElement ? document.documentElement.innerHTML : '')
+                .replace(/\\u002F/gi, '/')
+                .replace(/\\\//g, '/');
+              var fbRe = /\/reel\/(\d{6,})|\/([A-Za-z0-9._-]+)\/videos\/(\d{6,})|\/watch\/?\?v=(\d{6,})/gi;
+              var mFb;
+              while ((mFb = fbRe.exec(rawHtml)) !== null && results.length < 40) {
+                if (mFb[1]) {
+                  addItem('https://www.facebook.com/reel/' + mFb[1] + '/', '', 'Facebook Reel (' + mFb[1] + ')', '', '');
+                } else if (mFb[2] && mFb[3] && mFb[2].toLowerCase() !== 'rsrc.php' && mFb[2].toLowerCase() !== 'plugins') {
+                  addItem('https://www.facebook.com/' + mFb[2] + '/videos/' + mFb[3] + '/', '', 'Facebook Video (' + mFb[3] + ')', '', '');
+                } else if (mFb[4]) {
+                  addItem('https://www.facebook.com/watch/?v=' + mFb[4], '', 'Facebook Video (' + mFb[4] + ')', '', '');
+                }
+              }
+            }
+
+            // 3. Direct <video> elements & sniffed streams ONLY if no feed post links were discovered (prevents ad/suggested video hijacking)
+            if (results.length === 0) {
+              document.querySelectorAll('video').forEach(function(v, idx) {
+                var src = v.currentSrc || v.src || v.getAttribute('src');
+                if (!src) {
+                  var sEl = v.querySelector('source[src]');
+                  if (sEl) src = sEl.getAttribute('src');
+                }
+                if (src && src.indexOf('http') === 0 && !isJunkMediaUrl(src)) {
+                  var poster = v.getAttribute('poster') || '';
+                  addItem(src, src, v.getAttribute('aria-label') || v.title || ('Embedded Video ' + (idx + 1)), poster, '');
+                }
+              });
+
+              if (!isSocialHost && Array.isArray(window.__gdSniffed)) {
+                window.__gdSniffed.forEach(function(s, idx) {
+                  if (s && s.url && s.type !== 'image' && !isJunkMediaUrl(s.url)) {
+                    addItem(s.url, s.url, (document.title || 'Video') + ' #' + (idx + 1), '', '');
+                  }
+                });
+              }
+            }
 
             var payload = {
               pageTitle: (document.title || host || 'Scraped Page').trim(),

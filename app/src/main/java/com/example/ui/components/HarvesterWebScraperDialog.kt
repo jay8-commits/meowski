@@ -179,13 +179,27 @@ fun HarvesterWebScraperDialog(
                             super.onLoadResource(view, resourceUrl)
                             val u = resourceUrl.orEmpty()
                             val low = u.lowercase()
-                            if ((low.contains(".mp4") || low.contains("fbcdn.net/v/") ||
-                                    low.contains("cdninstagram.com/v/") || low.contains("video.twimg.com/") ||
-                                    low.contains("tiktokcdn") || low.contains("pinimg.com/videos/")) &&
-                                !low.contains(".m3u8") &&
-                                !low.contains("ump=1") &&
-                                !low.contains("sabr=1")
-                            ) {
+                            val isNonVideoAsset = low.contains(".m3u8") ||
+                                low.contains(".mpd") ||
+                                low.contains(".jpg") ||
+                                low.contains(".jpeg") ||
+                                low.contains(".png") ||
+                                low.contains(".webp") ||
+                                low.contains(".gif") ||
+                                low.contains(".svg") ||
+                                low.contains(".css") ||
+                                low.contains(".js") ||
+                                low.contains("mime=audio") ||
+                                low.contains("bytestart=") ||
+                                low.contains("byteend=") ||
+                                low.contains("ump=1") ||
+                                low.contains("sabr=1") ||
+                                low.contains("rsrc.php")
+                            val isActualVideo = low.contains(".mp4") ||
+                                low.contains(".m4v") ||
+                                low.contains("video.twimg.com/") ||
+                                low.contains("pinimg.com/videos/")
+                            if (!isNonVideoAsset && isActualVideo) {
                                 val safe = escapeJsStr(u)
                                 view?.post {
                                     view.evaluateJavascript(

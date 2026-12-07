@@ -329,10 +329,23 @@ class ExampleUnitTest {
         val igFbcdnParsed = MediaPlatformParser.parseSocialHtml(igFbcdnHtml, "https://www.instagram.com/reel/AbCd/", MediaPlatform.INSTAGRAM)
         assertNotNull(igFbcdnParsed)
         assertEquals("https://scontent-iad3-1.xx.fbcdn.net/o1/v/t16/f2/m82/reel.mp4?efg=1&_nc_ht=scontent", igFbcdnParsed!!.options[0].downloadUrl)
+
+        // Facebook target-ID scoping ensures suggested/related "More Reels" with HD URL never hijacks target video
+        assertEquals("555666777", MediaPlatformParser.extractFacebookVideoId("https://www.facebook.com/reel/555666777/?s=single"))
+        assertEquals("888999000", MediaPlatformParser.extractFacebookVideoId("https://www.facebook.com/watch/?v=888999000"))
+        val fbMultiReelHtml = """
+            <html><body>
+              <script>{"id":"111222333","browser_native_hd_url":"https:\/\/video.xx.fbcdn.net\/suggested_wrong_reel.mp4"}</script>
+              <script>{"id":"555666777","browser_native_sd_url":"https:\/\/video.xx.fbcdn.net\/correct_target_reel.mp4"}</script>
+            </body></html>
+        """.trimIndent()
+        val fbScopedParsed = MediaPlatformParser.parseSocialHtml(fbMultiReelHtml, "https://www.facebook.com/reel/555666777/", MediaPlatform.FACEBOOK)
+        assertNotNull(fbScopedParsed)
+        assertEquals("https://video.xx.fbcdn.net/correct_target_reel.mp4", fbScopedParsed!!.options[0].downloadUrl)
     }
 
     @Test
-    fun `video harvester parser extracts YouTube feeds Reddit subreddits TikTok user posts and bridge JSON`() {
+    fun `video harvester parser extracts YouTube feeds Reddit subreddits TikTok user posts Facebook feeds and bridge JSON`() {
         val atomXml = """
             <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
               <title>Tech Channel</title>
@@ -375,19 +388,41 @@ class ExampleUnitTest {
         assertEquals(1, rdItems.size)
         assertEquals("0:42", rdItems[0].durationLabel)
 
+        // Facebook feed scraper extracts canonical post URLs deduplicated by video ID and ignores raw fbcdn.net ad/audio MP4s
+        val fbFeedHtml = """
+            <html><head><title>Creator Page | Facebook</title></head><body>
+              <script>{"ad_video":"https:\/\/video.xx.fbcdn.net\/rsrc_ad_wrong.mp4"}</script>
+              <a href="/reel/100200300/?__cft__[0]=abc">Reel 1</a>
+              <a href="https://m.facebook.com/reel/100200300/?mibextid=xyz">Reel 1 Dup</a>
+              <a href="/CreatorPage/videos/400500600/?ref=page">Video 2</a>
+              <script>{"permalink":"\/watch\/?v=700800900"}</script>
+            </body></html>
+        """.trimIndent()
+        val (fbTitle, fbItems) = com.example.data.media.VideoHarvesterParser.parseFacebookFeedHtml(fbFeedHtml, "https://www.facebook.com/CreatorPage/reels/")
+        assertEquals("Creator Page", fbTitle)
+        assertEquals(3, fbItems.size)
+        assertEquals("https://www.facebook.com/reel/100200300/", fbItems[0].sourceUrl)
+        assertEquals("https://www.facebook.com/CreatorPage/videos/400500600/", fbItems[1].sourceUrl)
+        assertEquals("https://www.facebook.com/watch/?v=700800900", fbItems[2].sourceUrl)
+        assertTrue(fbItems.all { it.directMediaUrl == null })
+
         val bridgeJson = """
             {
               "pageTitle": "Scraped Reels",
               "items": [
                 { "sourceUrl": "https://www.instagram.com/reel/ABC123/", "title": "Reel 1" },
+                { "sourceUrl": "https://m.facebook.com/reel/12345678/?__cft__[0]=xyz", "directMediaUrl": "https://scontent.xx.fbcdn.net/v/thumb.jpg", "title": "FB Reel" },
+                { "sourceUrl": "https://www.facebook.com/watch/?v=12345678", "title": "FB Reel Dup" },
                 { "sourceUrl": "https://cdn.example.com/clip.mp4", "directMediaUrl": "https://cdn.example.com/clip.mp4", "title": "Direct Clip" }
               ]
             }
         """.trimIndent()
         val (bTitle, bItems) = com.example.data.media.VideoHarvesterParser.parseBridgeHarvestJson(bridgeJson)
         assertEquals("Scraped Reels", bTitle)
-        assertEquals(2, bItems.size)
-        assertEquals("https://cdn.example.com/clip.mp4", bItems[1].directMediaUrl)
+        assertEquals(3, bItems.size)
+        assertEquals("https://www.facebook.com/reel/12345678/", bItems[1].sourceUrl)
+        assertNull(bItems[1].directMediaUrl)
+        assertEquals("https://cdn.example.com/clip.mp4", bItems[2].directMediaUrl)
     }
 
     @Test
