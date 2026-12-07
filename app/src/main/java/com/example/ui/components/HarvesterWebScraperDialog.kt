@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -131,7 +132,8 @@ fun HarvesterWebScraperDialog(
 
     Box(
         modifier = Modifier
-            .size(0.dp)
+            .size(1.dp)
+            .alpha(0f)
             .clipToBounds(),
     ) {
         AndroidView(
@@ -180,7 +182,9 @@ fun HarvesterWebScraperDialog(
                             if ((low.contains(".mp4") || low.contains("fbcdn.net/v/") ||
                                     low.contains("cdninstagram.com/v/") || low.contains("video.twimg.com/") ||
                                     low.contains("tiktokcdn") || low.contains("pinimg.com/videos/")) &&
-                                !low.contains(".m3u8")
+                                !low.contains(".m3u8") &&
+                                !low.contains("ump=1") &&
+                                !low.contains("sabr=1")
                             ) {
                                 val safe = escapeJsStr(u)
                                 view?.post {

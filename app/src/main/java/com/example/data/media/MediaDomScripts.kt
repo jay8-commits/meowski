@@ -27,7 +27,8 @@ object MediaDomScripts {
           function pushUrl(raw, label, type) {
             var u = decodeUrl(raw);
             if (!u || u.indexOf('http') !== 0) return;
-            if (u.indexOf('.m3u8') !== -1 || u.indexOf('blob:') === 0) return;
+            var low = u.toLowerCase();
+            if (low.indexOf('.m3u8') !== -1 || low.indexOf('blob:') === 0 || low.indexOf('ump=1') !== -1 || low.indexOf('sabr=1') !== -1) return;
             if (window.__gdSeenSniff[u]) return;
             window.__gdSeenSniff[u] = true;
             window.__gdSniffed.push({ url: u, label: label || 'MP4 HD (No Watermark)', type: type || 'video' });
@@ -126,7 +127,8 @@ object MediaDomScripts {
             if (!url || typeof url !== 'string') return;
             var cleaned = decodeUrl(url);
             if (cleaned.indexOf('http://') !== 0 && cleaned.indexOf('https://') !== 0) return;
-            if (cleaned.indexOf('.m3u8') !== -1 || cleaned.indexOf('blob:') === 0) return;
+            var low = cleaned.toLowerCase();
+            if (low.indexOf('.m3u8') !== -1 || low.indexOf('blob:') === 0 || low.indexOf('ump=1') !== -1 || low.indexOf('sabr=1') !== -1) return;
             if (seen[cleaned]) return;
             seen[cleaned] = true;
             list.push({ url: cleaned, label: label || 'MP4 Video', type: type || 'video' });
@@ -173,7 +175,14 @@ object MediaDomScripts {
 
             // 4. Inline script / HTML patterns (Facebook, Instagram, TikTok, Pinterest, Threads, X)
             if (!isYouTube) {
-              var html = document.documentElement ? document.documentElement.innerHTML : '';
+              var rawHtml = document.documentElement ? document.documentElement.innerHTML : '';
+              var html = rawHtml
+                .replace(/\\u002F/gi, '/')
+                .replace(/\\u0026/gi, '&')
+                .replace(/\\u003D/gi, '=')
+                .replace(/\\u0025/gi, '%')
+                .replace(/\\u003A/gi, ':')
+                .replace(/\\\//g, '/');
               var patterns = [
                 { re: /"browser_native_hd_url"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
                 { re: /"playable_url_quality_hd"\s*:\s*"([^"]+)"/g, label: 'HD Video (No Watermark)', type: 'video' },
@@ -198,8 +207,14 @@ object MediaDomScripts {
               });
             }
 
-            // 5. Auto-play muted video & tap play overlay so MSE / videoplayback fires
+            // 5. Auto-dismiss consent overlays & auto-play muted video so MSE / videoplayback fires
             window.__gdYtTicks = (window.__gdYtTicks || 0) + 1;
+            if (isYouTube) {
+              var consentBtn = document.querySelector('form[action*="consent"] button, button[aria-label*="Accept all"], button[aria-label*="Reject all"]');
+              if (consentBtn && typeof consentBtn.click === 'function') {
+                try { consentBtn.click(); } catch (e) {}
+              }
+            }
             if (candidates.length === 0 || (isYouTube && window.__gdYtTicks < 4)) {
               var vids = document.querySelectorAll('video');
               for (var k = 0; k < vids.length; k++) {

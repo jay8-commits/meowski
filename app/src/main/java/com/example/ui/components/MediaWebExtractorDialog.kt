@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -79,16 +80,22 @@ fun MediaWebExtractorDialog(
 
     fun buildInterceptedFallbackJson(): String? {
         if (interceptedUrls.isEmpty()) return null
-        val distinct = interceptedUrls.distinct()
+        val distinct = interceptedUrls.distinct().filterNot { u ->
+            val low = u.lowercase()
+            low.contains("ump=1") || low.contains("sabr=1")
+        }
+        if (distinct.isEmpty()) return null
         val mp4Audios = distinct.filter {
             val low = it.lowercase()
-            low.contains("mime=audio%2fmp4") || low.contains("mime=audio/mp4")
+            low.contains("mime=audio%2fmp4") || low.contains("mime=audio/mp4") || low.endsWith(".m4a")
         }
-        val anyAudios = distinct.filter {
+        val otherAudios = distinct.filter {
             val low = it.lowercase()
-            low.contains("mime=audio") || low.endsWith(".m4a") || low.endsWith(".mp3")
+            (low.contains("mime=audio") || low.endsWith(".mp3")) && it !in mp4Audios
         }
-        val bestAudio = mp4Audios.firstOrNull() ?: anyAudios.firstOrNull()
+        val anyAudios = mp4Audios + otherAudios
+        // Only pair MP4/AAC audio with MP4 video; WebM Opus audio cannot be muxed into MP4 via MediaMuxer
+        val bestMp4Audio = mp4Audios.firstOrNull()
 
         val mp4Videos = distinct.filter {
             val low = it.lowercase()
@@ -106,12 +113,12 @@ fun MediaWebExtractorDialog(
             val isWebm = vUrl.contains("webm", true)
             val label = when {
                 isWebm -> "WebM Video ${idx + 1}"
-                idx == 0 && bestAudio != null -> "MP4 HD (Muxed Audio)"
+                idx == 0 && bestMp4Audio != null -> "MP4 HD (Muxed Audio)"
                 idx == 0 -> "MP4 HD (No Watermark)"
                 else -> "MP4 Stream ${idx + 1}"
             }
-            val pairedField = if (!isWebm && bestAudio != null && vUrl.contains("googlevideo.com", true)) {
-                ""","pairedAudioUrl":"${escapeJsonStr(bestAudio)}""""
+            val pairedField = if (!isWebm && bestMp4Audio != null && vUrl.contains("googlevideo.com", true)) {
+                ""","pairedAudioUrl":"${escapeJsonStr(bestMp4Audio)}""""
             } else ""
             items.add("""{"url":"$clean","label":"$label","type":"video"$pairedField}""")
         }
@@ -169,7 +176,13 @@ fun MediaWebExtractorDialog(
                 lower.contains("tiktokcdn") ||
                 lower.contains("pinimg.com/videos/") ||
                 lower.contains("googlevideo.com/videoplayback")
-            ) && !lower.contains(".m3u8") && !lower.contains(".jpg") && !lower.contains(".png") && !lower.contains(".webp")
+            ) && !lower.contains(".m3u8") &&
+            !lower.contains(".mpd") &&
+            !lower.contains("ump=1") &&
+            !lower.contains("sabr=1") &&
+            !lower.contains(".jpg") &&
+            !lower.contains(".png") &&
+            !lower.contains(".webp")
 
         if (!isMedia) return
 
@@ -209,7 +222,16 @@ fun MediaWebExtractorDialog(
                 latestOnError("Could not reach ${platform.displayName} ($lastMainFrameError). Please try again.")
                 return@LaunchedEffect
             }
-            if (elapsed >= 5_500L && interceptedUrls.isNotEmpty()) {
+            val hasYtAudio = interceptedUrls.any {
+                val low = it.lowercase()
+                low.contains("mime=audio%2fmp4") || low.contains("mime=audio/mp4")
+            }
+            val readyBySniff = if (platform == MediaPlatform.YOUTUBE) {
+                (elapsed >= 5_500L && hasYtAudio) || elapsed >= 9_000L
+            } else {
+                elapsed >= 5_500L
+            }
+            if (readyBySniff && interceptedUrls.isNotEmpty()) {
                 val fallback = buildInterceptedFallbackJson()
                 if (fallback != null) {
                     dispatched = true
@@ -244,7 +266,8 @@ fun MediaWebExtractorDialog(
 
     Box(
         modifier = Modifier
-            .size(0.dp)
+            .size(1.dp)
+            .alpha(0f)
             .clipToBounds(),
     ) {
         AndroidView(

@@ -256,6 +256,79 @@ class ExampleUnitTest {
         assertEquals("Mozilla/5.0 CustomWebView", bridgeYtParsed!!.options[0].customUserAgent)
         assertEquals("https://m.youtube.com/", bridgeYtParsed.options[0].customReferer)
         assertEquals("https://rr2.googlevideo.com/videoplayback?mime=audio%2Fmp4", bridgeYtParsed.options[0].pairedAudioUrl)
+
+        // Piped mirror JSON parsing (adaptive video paired with M4A audio + progressive + audio-only)
+        val pipedJson = """
+            {
+              "title": "Piped Clip",
+              "uploader": "Creator",
+              "duration": 95,
+              "thumbnailUrl": "https://pipedproxy.example/thumb.jpg",
+              "videoStreams": [
+                { "url": "https://piped.example/v1080.mp4", "mimeType": "video/mp4", "quality": "1080p", "height": 1080, "videoOnly": true },
+                { "url": "https://piped.example/v360.mp4", "mimeType": "video/mp4", "quality": "360p", "height": 360, "videoOnly": false }
+              ],
+              "audioStreams": [
+                { "url": "https://piped.example/a128.m4a", "mimeType": "audio/mp4", "bitrate": 128000 }
+              ]
+            }
+        """.trimIndent()
+        val pipedParsed = MediaPlatformParser.parsePipedJson(pipedJson, "https://youtu.be/zoU6TnMiUFk")
+        assertNotNull(pipedParsed)
+        assertEquals("Piped Clip", pipedParsed!!.title)
+        assertTrue(pipedParsed.options.any { it.resolutionLabel == "1080p" && it.pairedAudioUrl == "https://piped.example/a128.m4a" })
+        assertTrue(pipedParsed.options.any { it.formatType == MediaFormatType.AUDIO && it.downloadUrl == "https://piped.example/a128.m4a" })
+
+        // Invidious mirror JSON parsing (direct and local proxy fallback)
+        val invidiousJson = """
+            {
+              "title": "Invidious Clip",
+              "author": "Channel",
+              "lengthSeconds": 60,
+              "formatStreams": [
+                { "itag": "18", "url": "https://rr1.googlevideo.com/360.mp4", "type": "video/mp4; codecs=\"avc1.42001E\"", "qualityLabel": "360p" }
+              ],
+              "adaptiveFormats": [
+                { "itag": "137", "url": "https://rr1.googlevideo.com/1080.mp4", "type": "video/mp4; codecs=\"avc1.640028\"", "qualityLabel": "1080p" },
+                { "itag": "140", "url": "https://rr1.googlevideo.com/aud.m4a", "type": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": "128000" }
+              ]
+            }
+        """.trimIndent()
+        val invProxyParsed = MediaPlatformParser.parseInvidiousJson(
+            json = invidiousJson,
+            sourceUrl = "https://youtu.be/zoU6TnMiUFk",
+            instanceOrigin = "https://invidious.example",
+            videoId = "zoU6TnMiUFk",
+            preferLocalProxy = true,
+        )
+        assertNotNull(invProxyParsed)
+        assertTrue(invProxyParsed!!.options.any {
+            it.resolutionLabel == "1080p" &&
+                it.downloadUrl == "https://invidious.example/latest_version?id=zoU6TnMiUFk&itag=137&local=true" &&
+                it.pairedAudioUrl == "https://invidious.example/latest_version?id=zoU6TnMiUFk&itag=140&local=true"
+        })
+
+        // VxTwitter flat JSON format support in parseFxTwitterJson
+        val vxJson = """
+            {
+              "user_name": "X Creator",
+              "text": "Sample X clip",
+              "media_extended": [
+                { "type": "video", "url": "https://video.twimg.com/ext_tw_video/123.mp4", "thumbnail_url": "https://pbs.twimg.com/thumb.jpg" }
+              ]
+            }
+        """.trimIndent()
+        val vxParsed = MediaPlatformParser.parseFxTwitterJson(vxJson, "https://x.com/user/status/123")
+        assertNotNull(vxParsed)
+        assertEquals("https://video.twimg.com/ext_tw_video/123.mp4", vxParsed!!.options[0].downloadUrl)
+
+        // Instagram fbcdn.net inline .mp4 extraction in parseSocialHtml
+        val igFbcdnHtml = """
+            <html><body><script>{"url":"https:\/\/scontent-iad3-1.xx.fbcdn.net\/o1\/v\/t16\/f2\/m82\/reel.mp4?efg=1\u0026_nc_ht=scontent"}</script></body></html>
+        """.trimIndent()
+        val igFbcdnParsed = MediaPlatformParser.parseSocialHtml(igFbcdnHtml, "https://www.instagram.com/reel/AbCd/", MediaPlatform.INSTAGRAM)
+        assertNotNull(igFbcdnParsed)
+        assertEquals("https://scontent-iad3-1.xx.fbcdn.net/o1/v/t16/f2/m82/reel.mp4?efg=1&_nc_ht=scontent", igFbcdnParsed!!.options[0].downloadUrl)
     }
 
     @Test

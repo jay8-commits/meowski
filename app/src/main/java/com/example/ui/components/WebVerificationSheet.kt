@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -112,7 +113,8 @@ fun WebVerificationSheet(
 
     Box(
         modifier = Modifier
-            .size(0.dp)
+            .size(1.dp)
+            .alpha(0f)
             .clipToBounds(),
     ) {
         AndroidView(

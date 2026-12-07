@@ -52,9 +52,13 @@ object MediaMuxerHelper {
             val buffer = ByteBuffer.allocate(bufferSize)
             val bufferInfo = MediaCodec.BufferInfo()
 
-            copySamples(videoExtractor, muxer, muxVideoTrack, buffer, bufferInfo)
-            copySamples(audioExtractor, muxer, muxAudioTrack, buffer, bufferInfo)
+            val videoSamples = copySamples(videoExtractor, muxer, muxVideoTrack, buffer, bufferInfo)
+            val audioSamples = copySamples(audioExtractor, muxer, muxAudioTrack, buffer, bufferInfo)
 
+            if (videoSamples <= 0 || audioSamples <= 0) {
+                runCatching { outputFile.delete() }
+                return false
+            }
             true
         } catch (_: Exception) {
             runCatching { outputFile.delete() }
@@ -84,8 +88,9 @@ object MediaMuxerHelper {
         muxTrackIndex: Int,
         buffer: ByteBuffer,
         bufferInfo: MediaCodec.BufferInfo,
-    ) {
+    ): Int {
         var lastPts = -1L
+        var count = 0
         while (true) {
             buffer.clear()
             val sampleSize = extractor.readSampleData(buffer, 0)
@@ -107,8 +112,10 @@ object MediaMuxerHelper {
             }
 
             muxer.writeSampleData(muxTrackIndex, buffer, bufferInfo)
+            count++
             extractor.advance()
         }
+        return count
     }
 
     private fun MediaFormat.getIntegerOrDefault(key: String, defaultValue: Int): Int {

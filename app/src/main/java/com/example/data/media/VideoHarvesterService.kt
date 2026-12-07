@@ -148,12 +148,15 @@ class VideoHarvesterService(
                 add(cleanBase.replace("www.reddit.com", "old.reddit.com", true) + "/.json?limit=50&raw_json=1")
             }
         }
+        val redditAppUa = "android:com.gizmo.downloader:v1.0 (by /u/gizmoapp)"
         for (jsonUrl in candidates) {
-            val (_, json) = mediaService.fetchText(jsonUrl, mediaService.desktopUa, acceptHeader = "application/json")
-            if (json.isNotBlank() && json.trimStart().startsWith("{")) {
-                val (title, items) = VideoHarvesterParser.parseRedditSubredditJson(json, url)
-                if (items.isNotEmpty()) {
-                    return HarvesterScrapeOutcome.Success(title, url, items)
+            for (ua in listOf(redditAppUa, mediaService.desktopUa)) {
+                val (_, json) = mediaService.fetchText(jsonUrl, ua, acceptHeader = "application/json")
+                if (json.isNotBlank() && json.trimStart().startsWith("{")) {
+                    val (title, items) = VideoHarvesterParser.parseRedditSubredditJson(json, url)
+                    if (items.isNotEmpty()) {
+                        return HarvesterScrapeOutcome.Success(title, url, items)
+                    }
                 }
             }
         }

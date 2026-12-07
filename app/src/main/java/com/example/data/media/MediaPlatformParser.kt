@@ -248,6 +248,237 @@ object MediaPlatformParser {
         )
     }
 
+    fun parsePipedJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
+        val root = parseJsonObject(json) ?: return null
+        if (root.str("error") != null) return null
+        val title = root.str("title").orEmpty().trim().ifBlank { "YouTube Video" }
+        val author = root.str("uploader").orEmpty().trim()
+        val duration = root.num("duration")?.toInt() ?: 0
+        val thumb = root.str("thumbnailUrl").orEmpty().trim()
+
+        val audioStreams = root.arr("audioStreams")?.list.orEmpty()
+            .mapNotNull { it as? JsonVal.Obj }
+            .filter { s ->
+                val url = s.str("url").orEmpty()
+                val mime = s.str("mimeType").orEmpty()
+                url.startsWith("http") && (mime.contains("mp4", true) || mime.contains("m4a", true) || s.str("format").equals("M4A", true))
+            }
+            .sortedByDescending { it.num("bitrate") ?: 0.0 }
+
+        val bestAudio = audioStreams.firstOrNull()
+        val bestAudioUrl = bestAudio?.str("url")?.takeIf { it.startsWith("http") }
+        val bestAudioSize = bestAudio?.num("contentLength")?.toLong() ?: 0L
+
+        val options = mutableListOf<MediaQualityOption>()
+        val seenIds = mutableSetOf<String>()
+
+        val videoStreams = root.arr("videoStreams")?.list.orEmpty()
+            .mapNotNull { it as? JsonVal.Obj }
+            .filter { s ->
+                val url = s.str("url").orEmpty()
+                val mime = s.str("mimeType").orEmpty()
+                val videoOnly = s.bool("videoOnly") == true
+                val codec = s.str("codec").orEmpty()
+                url.startsWith("http") && mime.contains("mp4", true) && (!videoOnly || codec.contains("avc", true) || codec.isBlank())
+            }
+            .sortedByDescending { parseResolutionNumber(it.str("quality").orEmpty()) }
+
+        for (v in videoStreams) {
+            val vUrl = v.str("url") ?: continue
+            val qLabel = v.str("quality").orEmpty().ifBlank { "MP4" }
+            val videoOnly = v.bool("videoOnly") == true
+            if (videoOnly && bestAudioUrl == null) continue
+            val height = parseResolutionNumber(qLabel)
+            if (height in 1..239) continue
+            val id = if (videoOnly) "yt_piped_hd_$qLabel" else "yt_piped_prog_$qLabel"
+            if (seenIds.add(id) && options.none { it.resolutionLabel == qLabel }) {
+                val vSize = v.num("contentLength")?.toLong() ?: 0L
+                options.add(
+                    MediaQualityOption(
+                        id = id,
+                        label = "MP4 Video · $qLabel",
+                        resolutionLabel = qLabel,
+                        formatType = MediaFormatType.MP4_VIDEO,
+                        extension = "mp4",
+                        mimeType = "video/mp4",
+                        downloadUrl = vUrl,
+                        pairedAudioUrl = if (videoOnly) bestAudioUrl else null,
+                        sizeBytes = if (vSize > 0) vSize + (if (videoOnly) bestAudioSize else 0L) else 0L,
+                        noWatermark = true,
+                    )
+                )
+            }
+        }
+
+        audioStreams.take(2).forEachIndexed { idx, a ->
+            val aUrl = a.str("url") ?: return@forEachIndexed
+            val kbps = ((a.num("bitrate") ?: 128000.0) / 1000.0).toInt().coerceAtLeast(64)
+            options.add(
+                MediaQualityOption(
+                    id = "yt_piped_audio_$idx",
+                    label = "Audio (M4A) · ${kbps}kbps",
+                    resolutionLabel = "${kbps}kbps",
+                    formatType = MediaFormatType.AUDIO,
+                    extension = "m4a",
+                    mimeType = "audio/mp4",
+                    downloadUrl = aUrl,
+                    sizeBytes = a.num("contentLength")?.toLong() ?: 0L,
+                    noWatermark = true,
+                )
+            )
+        }
+
+        if (options.isEmpty()) return null
+        return ResolvedMediaInfo(
+            title = title,
+            author = author,
+            platform = MediaPlatform.YOUTUBE,
+            sourceUrl = sourceUrl,
+            thumbnailUrl = thumb,
+            durationSeconds = duration,
+            options = options,
+        )
+    }
+
+    fun parseInvidiousJson(
+        json: String,
+        sourceUrl: String,
+        instanceOrigin: String = "",
+        videoId: String = "",
+        preferLocalProxy: Boolean = false,
+    ): ResolvedMediaInfo? {
+        val root = parseJsonObject(json) ?: return null
+        if (root.str("error") != null) return null
+        val title = root.str("title").orEmpty().trim().ifBlank { "YouTube Video" }
+        val author = root.str("author").orEmpty().trim()
+        val duration = root.num("lengthSeconds")?.toInt() ?: 0
+        val thumb = (root.arr("videoThumbnails")?.list?.firstOrNull() as? JsonVal.Obj)
+            ?.str("url").orEmpty()
+
+        fun resolveStreamUrl(obj: JsonVal.Obj): String? {
+            val itag = obj.str("itag").orEmpty().trim()
+            if (preferLocalProxy && instanceOrigin.isNotBlank() && videoId.isNotBlank() && itag.isNotBlank()) {
+                return "${instanceOrigin.trimEnd('/')}/latest_version?id=$videoId&itag=$itag&local=true"
+            }
+            val raw = obj.str("url").orEmpty().trim()
+            if (raw.startsWith("http")) return raw
+            if (raw.startsWith("/") && instanceOrigin.isNotBlank()) {
+                return "${instanceOrigin.trimEnd('/')}$raw"
+            }
+            if (instanceOrigin.isNotBlank() && videoId.isNotBlank() && itag.isNotBlank()) {
+                return "${instanceOrigin.trimEnd('/')}/latest_version?id=$videoId&itag=$itag&local=true"
+            }
+            return null
+        }
+
+        val options = mutableListOf<MediaQualityOption>()
+        val seenIds = mutableSetOf<String>()
+
+        // 1. Progressive MP4 formatStreams
+        val formatStreams = root.arr("formatStreams")?.list.orEmpty().mapNotNull { it as? JsonVal.Obj }
+        for (fmt in formatStreams) {
+            val type = fmt.str("type").orEmpty()
+            val container = fmt.str("container").orEmpty()
+            if (!type.contains("mp4", true) && !container.equals("mp4", true)) continue
+            val u = resolveStreamUrl(fmt) ?: continue
+            val qLabel = fmt.str("qualityLabel").orEmpty().ifBlank { fmt.str("quality").orEmpty() }.ifBlank { "MP4" }
+            val id = "yt_inv_prog_$qLabel"
+            if (seenIds.add(id)) {
+                options.add(
+                    MediaQualityOption(
+                        id = id,
+                        label = "MP4 Video · $qLabel",
+                        resolutionLabel = qLabel,
+                        formatType = MediaFormatType.MP4_VIDEO,
+                        extension = "mp4",
+                        mimeType = "video/mp4",
+                        downloadUrl = u,
+                        noWatermark = true,
+                    )
+                )
+            }
+        }
+
+        // 2. Adaptive audio & H.264 video
+        val adaptive = root.arr("adaptiveFormats")?.list.orEmpty().mapNotNull { it as? JsonVal.Obj }
+        val audioList = adaptive.filter { fmt ->
+            val type = fmt.str("type").orEmpty()
+            type.startsWith("audio/mp4", true) && resolveStreamUrl(fmt) != null
+        }.sortedByDescending { it.str("bitrate")?.toDoubleOrNull() ?: it.num("bitrate") ?: 0.0 }
+
+        val bestAudio = audioList.firstOrNull()
+        val bestAudioUrl = bestAudio?.let(::resolveStreamUrl)
+        val bestAudioSize = bestAudio?.str("clen")?.toLongOrNull() ?: 0L
+
+        if (bestAudioUrl != null) {
+            val adaptiveVideos = adaptive.filter { fmt ->
+                val type = fmt.str("type").orEmpty()
+                type.startsWith("video/mp4", true) &&
+                    (type.contains("avc1", true) || fmt.str("encoding").orEmpty().contains("h264", true)) &&
+                    resolveStreamUrl(fmt) != null
+            }.sortedByDescending { parseResolutionNumber(it.str("qualityLabel").orEmpty()) }
+
+            for (v in adaptiveVideos) {
+                val qLabel = v.str("qualityLabel").orEmpty().ifBlank { continue }
+                val height = parseResolutionNumber(qLabel)
+                if (height < 240) continue
+                if (options.any { it.resolutionLabel == qLabel }) continue
+                val id = "yt_inv_hd_$qLabel"
+                val vUrl = resolveStreamUrl(v) ?: continue
+                if (seenIds.add(id)) {
+                    val vSize = v.str("clen")?.toLongOrNull() ?: 0L
+                    options.add(
+                        MediaQualityOption(
+                            id = id,
+                            label = "MP4 Video · $qLabel",
+                            resolutionLabel = qLabel,
+                            formatType = MediaFormatType.MP4_VIDEO,
+                            extension = "mp4",
+                            mimeType = "video/mp4",
+                            downloadUrl = vUrl,
+                            pairedAudioUrl = bestAudioUrl,
+                            sizeBytes = if (vSize > 0) vSize + bestAudioSize else 0L,
+                            noWatermark = true,
+                        )
+                    )
+                }
+            }
+        }
+
+        audioList.take(2).forEachIndexed { idx, a ->
+            val aUrl = resolveStreamUrl(a) ?: return@forEachIndexed
+            val bitrate = a.str("bitrate")?.toDoubleOrNull() ?: a.num("bitrate") ?: 128000.0
+            val kbps = (bitrate / 1000.0).toInt().coerceAtLeast(64)
+            options.add(
+                MediaQualityOption(
+                    id = "yt_inv_audio_$idx",
+                    label = "Audio (M4A) · ${kbps}kbps",
+                    resolutionLabel = "${kbps}kbps",
+                    formatType = MediaFormatType.AUDIO,
+                    extension = "m4a",
+                    mimeType = "audio/mp4",
+                    downloadUrl = aUrl,
+                    sizeBytes = a.str("clen")?.toLongOrNull() ?: 0L,
+                    noWatermark = true,
+                )
+            )
+        }
+
+        if (options.isEmpty()) return null
+        val videos = options.filter { it.formatType == MediaFormatType.MP4_VIDEO }
+            .sortedByDescending { parseResolutionNumber(it.resolutionLabel) }
+        val audios = options.filter { it.formatType == MediaFormatType.AUDIO }
+        return ResolvedMediaInfo(
+            title = title,
+            author = author,
+            platform = MediaPlatform.YOUTUBE,
+            sourceUrl = sourceUrl,
+            thumbnailUrl = thumb,
+            durationSeconds = duration,
+            options = videos + audios,
+        )
+    }
+
     fun parseTikWmJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
         if (root.num("code")?.toInt() != 0) return null
@@ -471,7 +702,69 @@ object MediaPlatformParser {
 
     fun parseFxTwitterJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
-        val tweet = root.obj("tweet") ?: return null
+        val tweet = root.obj("tweet")
+        if (tweet == null) {
+            // Support api.vxtwitter.com flat JSON response
+            val extended = root.arr("media_extended")?.list.orEmpty().mapNotNull { it as? JsonVal.Obj }
+            val mediaUrls = root.arr("mediaURLs")?.list.orEmpty().mapNotNull { (it as? JsonVal.Str)?.value }
+            if (extended.isEmpty() && mediaUrls.isEmpty()) return null
+
+            val title = root.str("text").orEmpty().trim().take(120).ifBlank { "X Post" }
+            val author = root.str("user_name").orEmpty().ifBlank { root.str("user_screen_name").orEmpty() }
+            val opts = mutableListOf<MediaQualityOption>()
+            val seen = mutableSetOf<String>()
+            var vxThumb = ""
+
+            extended.forEachIndexed { idx, m ->
+                val url = m.str("url").orEmpty().trim()
+                val type = m.str("type").orEmpty().lowercase(Locale.US)
+                if (vxThumb.isBlank()) vxThumb = m.str("thumbnail_url").orEmpty()
+                if (url.startsWith("http") && seen.add(url)) {
+                    val isVideo = type == "video" || type == "gif" || url.contains(".mp4", true)
+                    opts.add(
+                        MediaQualityOption(
+                            id = "vx_media_$idx",
+                            label = if (isVideo) "MP4 HD Video" else "Photo ${idx + 1} (Original)",
+                            resolutionLabel = if (isVideo) "HD" else "JPG",
+                            formatType = if (isVideo) MediaFormatType.MP4_VIDEO else MediaFormatType.IMAGE,
+                            extension = if (isVideo) "mp4" else "jpg",
+                            mimeType = if (isVideo) "video/mp4" else "image/jpeg",
+                            downloadUrl = url,
+                            noWatermark = true,
+                        )
+                    )
+                }
+            }
+            if (opts.isEmpty()) {
+                mediaUrls.forEachIndexed { idx, u ->
+                    if (u.startsWith("http") && seen.add(u)) {
+                        val isVideo = u.contains(".mp4", true)
+                        opts.add(
+                            MediaQualityOption(
+                                id = "vx_url_$idx",
+                                label = if (isVideo) "MP4 HD Video" else "Photo ${idx + 1}",
+                                resolutionLabel = if (isVideo) "HD" else "JPG",
+                                formatType = if (isVideo) MediaFormatType.MP4_VIDEO else MediaFormatType.IMAGE,
+                                extension = if (isVideo) "mp4" else "jpg",
+                                mimeType = if (isVideo) "video/mp4" else "image/jpeg",
+                                downloadUrl = u,
+                                noWatermark = true,
+                            )
+                        )
+                    }
+                }
+            }
+            if (opts.isEmpty()) return null
+            return ResolvedMediaInfo(
+                title = title,
+                author = author,
+                platform = MediaPlatform.TWITTER_X,
+                sourceUrl = sourceUrl,
+                thumbnailUrl = vxThumb,
+                options = opts,
+            )
+        }
+
         val author = tweet.obj("author")?.str("name").orEmpty()
         val title = tweet.str("text").orEmpty().trim().take(120).ifBlank { "X Post" }
         val media = tweet.obj("media") ?: tweet.obj("quote")?.obj("media") ?: return null
@@ -876,10 +1169,24 @@ object MediaPlatformParser {
                         noWatermark = true,
                     )
                 )
+            } else if (pairedAudio != null) {
+                val existingIdx = options.indexOfFirst { it.downloadUrl == cleaned && it.pairedAudioUrl == null }
+                if (existingIdx >= 0) {
+                    val prev = options[existingIdx]
+                    options[existingIdx] = prev.copy(label = label, pairedAudioUrl = pairedAudio)
+                }
             }
         }
 
         // Facebook & Instagram & TikTok & Threads & Pinterest patterns
+        val normalizedHtml = html
+            .replace("""\/""", "/")
+            .replace("\\u002F", "/", ignoreCase = true)
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("\\u003D", "=", ignoreCase = true)
+            .replace("\\u0025", "%", ignoreCase = true)
+            .replace("\\u003A", ":", ignoreCase = true)
+            .replace("&amp;", "&")
         val hdPatterns = listOf(
             Regex(""""browser_native_hd_url"\s*:\s*"([^"]+)""""),
             Regex(""""playable_url_quality_hd"\s*:\s*"([^"]+)""""),
@@ -893,12 +1200,11 @@ object MediaPlatformParser {
             Regex(""""V_(?:1080P|720P|480P|EXP7)"\s*:\s*\{[^}]*"url"\s*:\s*"([^"]+\.mp4[^"]*)""""),
             Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.mp4(?:\?[^"'\s\\<>]*)?"""),
             Regex("""https://video\.twimg\.com/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*"""),
-            Regex("""https?://[^"'\s\\<>]+\.cdninstagram\.com/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*"""),
             Regex("""<(?:video|source)[^>]+src=["']([^"']+\.mp4[^"']*)["']""", RegexOption.IGNORE_CASE),
             Regex("""/video_redirect/\?src=([^"'&\s<>]+)""", RegexOption.IGNORE_CASE),
         )
         for (re in hdPatterns) {
-            re.findAll(html).forEach { m ->
+            re.findAll(normalizedHtml).forEach { m ->
                 val raw = m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: m.value
                 val maybeDecoded = if (m.value.contains("/video_redirect/", ignoreCase = true)) {
                     runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
@@ -966,10 +1272,18 @@ object MediaPlatformParser {
                 }
 
                 if (videoUrl != null) {
+                    if (audioUrl != null) seenUrls.add(audioUrl)
                     addVideo(videoUrl, "MP4 HD (Muxed Audio)", "HD", pairedAudio = audioUrl)
                 }
             }
         }
+
+        // Catch-all CDN MP4 scan (runs after DASH manifest so paired audio URLs aren't shadowed)
+        Regex("""https?://[^"'\s\\<>]+\.(?:cdninstagram\.com|fbcdn\.net)/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*""")
+            .findAll(normalizedHtml)
+            .forEach { m ->
+                addVideo(m.value, "MP4 HD (No Watermark)", "HD")
+            }
 
         listOf("og:video:secure_url", "og:video:url", "og:video").forEach { prop ->
             extractOgMeta(html, prop)?.let { addVideo(it, "MP4 Video (No Watermark)", "MP4") }
