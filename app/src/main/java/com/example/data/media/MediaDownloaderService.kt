@@ -201,7 +201,7 @@ class MediaDownloaderService(
         cachedYtNativeVisitorData?.takeIf { now - cachedYtTokensAtMs < 10 * 60_000L }?.let { return it }
         val payload = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.71.26","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"}}}"""
         val req = Request.Builder()
-            .url("https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false")
+            .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .header("Content-Type", "application/json")
             .header("X-YouTube-Client-Name", "28")
@@ -217,7 +217,7 @@ class MediaDownloaderService(
             }
         }.getOrNull()
         if (fetched != null) cachedYtNativeVisitorData = fetched
-        return fetched ?: cachedYtVisitorData
+        return fetched
     }
 
     private fun fetchYouTubeCipherOps(videoId: String, htmlHint: String = ""): List<YouTubeCipherSolver.CipherOp>? {
@@ -265,7 +265,7 @@ class MediaDownloaderService(
                 clientVersion = "1.71.26",
                 userAgent = "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 isNativeClient = true,
-                apiHost = "https://youtubei.googleapis.com",
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.71.26","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -273,7 +273,7 @@ class MediaDownloaderService(
                 clientVersion = "1.65.10",
                 userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 isNativeClient = true,
-                apiHost = "https://youtubei.googleapis.com",
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.65.10","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -281,7 +281,7 @@ class MediaDownloaderService(
                 clientVersion = "1.47.48",
                 userAgent = "com.google.android.apps.youtube.vr.oculus/1.47.48 (Linux; U; Android 10; Quest 2 Build/QQ3A.200805.001) gzip",
                 isNativeClient = true,
-                apiHost = "https://youtubei.googleapis.com",
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.47.48","deviceMake":"Oculus","deviceModel":"Quest","osName":"Android","osVersion":"10","androidSdkVersion":29,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -313,7 +313,7 @@ class MediaDownloaderService(
                 clientVersion = "1.9",
                 userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 14; en_US) gzip",
                 isNativeClient = true,
-                apiHost = "https://youtubei.googleapis.com",
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"ANDROID_TESTSUITE","clientVersion":"1.9","androidSdkVersion":34,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -321,7 +321,7 @@ class MediaDownloaderService(
                 clientVersion = "20.14.2",
                 userAgent = "com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
                 isNativeClient = true,
-                apiHost = "https://youtubei.googleapis.com",
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.14.2","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82","hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -329,7 +329,7 @@ class MediaDownloaderService(
                 clientVersion = "24.30.100",
                 userAgent = "com.google.android.apps.youtube.creator/24.30.100 (Linux; U; Android 15; en_US; Pixel 9 Build/AP3A.241005.015) gzip",
                 isNativeClient = true,
-                apiHost = "https://youtubei.googleapis.com",
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"ANDROID_CREATOR","clientVersion":"24.30.100","androidSdkVersion":35,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -337,7 +337,7 @@ class MediaDownloaderService(
                 clientVersion = "20.10.38",
                 userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 15; en_US; Pixel 9 Build/AP3A.241005.015) gzip",
                 isNativeClient = true,
-                apiHost = "https://youtubei.googleapis.com",
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.10.38","androidSdkVersion":35,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -1573,12 +1573,14 @@ class MediaDownloaderService(
         val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true) ||
             url.contains("/latest_version?", ignoreCase = true)
         val clen = Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
-        val probeRange = if (isGoogleVideo && (clen < 0L || clen > 131_072L)) {
-            "bytes=65536-98303"
-        } else if (isGoogleVideo) {
-            "bytes=0-16383"
-        } else {
-            "bytes=0-1023"
+        val probeRange = when {
+            isGoogleVideo && clen > 2_200_000L -> "bytes=2097152-2113535"
+            isGoogleVideo && clen > 250_000L -> {
+                val mid = clen / 2L
+                "bytes=$mid-${mid + 16383L}"
+            }
+            isGoogleVideo -> "bytes=0-16383"
+            else -> "bytes=0-1023"
         }
 
         val headerProbeOk = runCatching {
@@ -1605,7 +1607,8 @@ class MediaDownloaderService(
 
         // Some YouTube clients accept &range= query param when HTTP Range header returns 403
         if (isGoogleVideo && !hasSignedRangeParam(url)) {
-            val qUrl = buildGoogleVideoQueryRangeUrl(url, 0L, 16383L)
+            val qStart = if (clen > 2_200_000L) 2_097_152L else 0L
+            val qUrl = buildGoogleVideoQueryRangeUrl(url, qStart, qStart + 16383L)
             val usePost = url.contains("c=ANDROID", ignoreCase = true) || url.contains("c=IOS", ignoreCase = true)
             return runCatching {
                 val b = buildDownloadRequest(qUrl, referer, userAgent, attachWebCookies)

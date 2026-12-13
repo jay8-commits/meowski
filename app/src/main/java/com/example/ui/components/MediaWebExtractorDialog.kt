@@ -54,8 +54,17 @@ fun MediaWebExtractorDialog(
     onError: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onDismiss: () -> Unit = {},
 ) {
+    val initialLoadUrl = remember(url, platform) {
+        if (platform == MediaPlatform.YOUTUBE) {
+            MediaPlatformParser.extractYouTubeVideoId(url)
+                ?.let { "https://www.youtube.com/embed/$it?autoplay=1&mute=1&playsinline=1" }
+                ?: url
+        } else {
+            url
+        }
+    }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var currentUrl by remember { mutableStateOf(url) }
+    var currentUrl by remember { mutableStateOf(initialLoadUrl) }
     var webViewUa by remember { mutableStateOf("") }
     var pageFinished by remember { mutableStateOf(false) }
     var dispatched by remember { mutableStateOf(false) }
@@ -231,10 +240,10 @@ fun MediaWebExtractorDialog(
         }
     }
 
-    LaunchedEffect(url) {
+    LaunchedEffect(initialLoadUrl) {
         var elapsed = 0L
         var maxWaitMs = 15_000L
-        var switchedYtEmbed = false
+        var switchedYtFallback = false
         while (!dispatched && elapsed < maxWaitMs) {
             delay(750L)
             elapsed += 750L
@@ -244,25 +253,36 @@ fun MediaWebExtractorDialog(
                 return@LaunchedEffect
             }
             if (platform == MediaPlatform.YOUTUBE &&
-                !switchedYtEmbed &&
-                elapsed >= 6_750L &&
-                interceptedUrls.isEmpty() &&
-                !currentUrl.contains("/embed/", ignoreCase = true)
+                !switchedYtFallback &&
+                elapsed >= 5_250L &&
+                interceptedUrls.isEmpty()
             ) {
                 val vid = MediaPlatformParser.extractYouTubeVideoId(url)
                 if (vid != null) {
-                    switchedYtEmbed = true
-                    maxWaitMs = 19_500L
+                    switchedYtFallback = true
+                    maxWaitMs = 22_500L
                     pageFinished = false
-                    webViewRef?.loadUrl("https://www.youtube.com/embed/$vid?autoplay=1&mute=1")
+                    val nextUrl = if (currentUrl.contains("/embed/", ignoreCase = true)) {
+                        "https://m.youtube.com/watch?v=$vid"
+                    } else {
+                        "https://www.youtube.com/embed/$vid?autoplay=1&mute=1&playsinline=1"
+                    }
+                    currentUrl = nextUrl
+                    webViewRef?.loadUrl(nextUrl)
                 }
             }
             val hasYtAudio = interceptedUrls.any {
                 val low = it.lowercase()
                 low.contains("mime=audio%2fmp4") || low.contains("mime=audio/mp4")
             }
+            val hasYtProgressive = interceptedUrls.any {
+                val low = it.lowercase()
+                (low.contains("itag=18") || low.contains("itag=22")) && !low.contains("mime=audio")
+            }
             val readyBySniff = if (platform == MediaPlatform.YOUTUBE) {
-                (elapsed >= 5_500L && hasYtAudio) || elapsed >= 9_000L
+                (hasYtProgressive && elapsed >= 2_250L) ||
+                    (elapsed >= 4_500L && hasYtAudio) ||
+                    elapsed >= 8_250L
             } else {
                 elapsed >= 5_500L
             }
@@ -375,7 +395,7 @@ fun MediaWebExtractorDialog(
                             }
                         }
                     }
-                    loadUrl(url)
+                    loadUrl(initialLoadUrl)
                     webViewRef = this
                 }
             },

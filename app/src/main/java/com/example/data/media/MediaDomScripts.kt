@@ -12,6 +12,14 @@ object MediaDomScripts {
           window.__gdEarlyHooked = true;
           window.__gdSniffed = window.__gdSniffed || [];
           window.__gdSeenSniff = window.__gdSeenSniff || {};
+          var h = (window.location.hostname || '').toLowerCase();
+          if (h.indexOf('youtube.com') !== -1 || h.indexOf('youtu.be') !== -1) {
+            try {
+              window.MediaSource = undefined;
+              window.WebKitMediaSource = undefined;
+              window.ManagedMediaSource = undefined;
+            } catch (e) {}
+          }
 
           function decodeUrl(u) {
             return String(u || '')
@@ -270,8 +278,8 @@ object MediaDomScripts {
               }
             }
 
-            // 6. On YouTube, check hooked player JSON after giving live videoplayback sniffing + embed switch time to run
-            if (isYouTube && window.__gdYtTicks >= 8 && candidates.length === 0) {
+            // 6. On YouTube, only fall back to hooked player JSON after live <video> / videoplayback capture has timed out
+            if (isYouTube && window.__gdYtTicks >= 16 && candidates.length === 0) {
               var pr = window.__gdYtPlayerResponse || window.ytInitialPlayerResponse;
               var sd = pr && pr.streamingData;
               var hasDirectUrl = sd && (

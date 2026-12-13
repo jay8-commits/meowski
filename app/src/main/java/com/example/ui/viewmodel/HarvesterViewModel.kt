@@ -383,7 +383,7 @@ class HarvesterViewModel(
         webExtractDeferred = deferred
         _pendingWebExtract.value = url to platform
         return try {
-            withTimeoutOrNull(20_000L) {
+            withTimeoutOrNull(30_000L) {
                 deferred.await()
             }
         } finally {
