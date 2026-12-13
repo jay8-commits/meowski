@@ -543,13 +543,41 @@ class VideoHarvesterService(
         }
 
         val resolvedPair = resolveFreshViaSource()
-        return mediaService.downloadAndSaveMedia(
-            info = resolvedPair.first,
-            option = resolvedPair.second,
-            onDownloading = onDownloading,
-            onMuxing = onMuxing,
-            onSaving = {},
-        )
+        val firstAttempt = runCatching {
+            mediaService.downloadAndSaveMedia(
+                info = resolvedPair.first,
+                option = resolvedPair.second,
+                onDownloading = onDownloading,
+                onMuxing = onMuxing,
+                onSaving = {},
+            )
+        }
+        if (firstAttempt.isSuccess) {
+            return firstAttempt.getOrThrow()
+        }
+        val firstErr = firstAttempt.exceptionOrNull()!!
+        val alreadyFromWebBridge = resolvedPair.second.id.startsWith("bridge_", ignoreCase = true)
+        if (!alreadyFromWebBridge && onNeedsWebExtraction != null) {
+            val webUrl = if (item.platform == MediaPlatform.YOUTUBE) {
+                MediaPlatformParser.extractYouTubeVideoId(item.sourceUrl)
+                    ?.let { "https://m.youtube.com/watch?v=$it" }
+                    ?: item.sourceUrl
+            } else {
+                item.sourceUrl
+            }
+            val webResolved = onNeedsWebExtraction.invoke(webUrl, item.platform)
+            val webPicked = webResolved?.let { pickOptionForPreset(it, preset) }
+            if (webResolved != null && webPicked != null) {
+                return mediaService.downloadAndSaveMedia(
+                    info = webResolved,
+                    option = webPicked,
+                    onDownloading = onDownloading,
+                    onMuxing = onMuxing,
+                    onSaving = {},
+                )
+            }
+        }
+        throw firstErr
     }
 
     fun pickOptionForPreset(info: ResolvedMediaInfo, preset: HarvestQualityPreset): MediaQualityOption? {

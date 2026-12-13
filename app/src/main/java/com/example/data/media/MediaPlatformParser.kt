@@ -110,24 +110,41 @@ object MediaPlatformParser {
     fun extractFacebookVideoId(url: String): String? =
         fbVideoIdRegex.find(url)?.groupValues?.getOrNull(1)
 
+    fun hasYouTubeSignatureCipher(json: String): Boolean =
+        json.contains("signatureCipher", ignoreCase = true) || json.contains("\"cipher\"", ignoreCase = true)
+
     fun parseYouTubePlayerJson(
         json: String,
         sourceUrl: String,
         clientUserAgent: String? = null,
         clientReferer: String? = null,
+        cipherOps: List<YouTubeCipherSolver.CipherOp>? = null,
     ): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
-        return parseYouTubePlayerObject(root, sourceUrl, clientUserAgent, clientReferer)
+        return parseYouTubePlayerObject(root, sourceUrl, clientUserAgent, clientReferer, cipherOps)
     }
 
     private fun extractGoogleVideoClen(url: String): Long =
         Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+
+    private fun resolveYouTubeFormatUrl(
+        fmt: JsonVal.Obj,
+        cipherOps: List<YouTubeCipherSolver.CipherOp>?,
+    ): String? {
+        fmt.str("url")?.takeIf { it.startsWith("http") }?.let { return it }
+        val cipherStr = fmt.str("signatureCipher")?.takeIf { it.isNotBlank() }
+            ?: fmt.str("cipher")?.takeIf { it.isNotBlank() }
+            ?: return null
+        val ops = cipherOps ?: return null
+        return YouTubeCipherSolver.decipherSignatureCipherUrl(cipherStr, ops)
+    }
 
     private fun parseYouTubePlayerObject(
         root: JsonVal.Obj,
         sourceUrl: String,
         clientUserAgent: String? = null,
         clientReferer: String? = null,
+        cipherOps: List<YouTubeCipherSolver.CipherOp>? = null,
     ): ResolvedMediaInfo? {
         val status = root.obj("playabilityStatus")?.str("status").orEmpty()
         if (status.equals("LOGIN_REQUIRED", ignoreCase = true) ||
@@ -152,7 +169,7 @@ object MediaPlatformParser {
         val progressive = streaming.arr("formats")?.list.orEmpty()
         for (itemVal in progressive) {
             val fmt = itemVal as? JsonVal.Obj ?: continue
-            val directUrl = fmt.str("url")?.takeIf { it.startsWith("http") } ?: continue
+            val directUrl = resolveYouTubeFormatUrl(fmt, cipherOps) ?: continue
             val mime = fmt.str("mimeType").orEmpty()
             if (!mime.startsWith("video/mp4")) continue
             val height = fmt.num("height")?.toInt() ?: 0
@@ -187,7 +204,7 @@ object MediaPlatformParser {
         val audioOptions = mutableListOf<MediaQualityOption>()
         for (itemVal in adaptive) {
             val fmt = itemVal as? JsonVal.Obj ?: continue
-            val directUrl = fmt.str("url")?.takeIf { it.startsWith("http") } ?: continue
+            val directUrl = resolveYouTubeFormatUrl(fmt, cipherOps) ?: continue
             val mime = fmt.str("mimeType").orEmpty()
             if (mime.startsWith("audio/mp4")) {
                 val bitrate = fmt.num("bitrate") ?: 0.0
@@ -222,21 +239,21 @@ object MediaPlatformParser {
         // 3. Adaptive H.264 MP4 video streams paired with AAC audio (for 1080p / 720p / 480p muxing)
         if (bestAudioUrl != null) {
             val adaptiveVideos = adaptive.mapNotNull { it as? JsonVal.Obj }
-                .filter { fmt ->
+                .mapNotNull { fmt ->
                     val mime = fmt.str("mimeType").orEmpty()
-                    val url = fmt.str("url").orEmpty()
-                    url.startsWith("http") && mime.startsWith("video/mp4") && mime.contains("avc1", ignoreCase = true)
+                    if (!mime.startsWith("video/mp4") || !mime.contains("avc1", ignoreCase = true)) return@mapNotNull null
+                    val vUrl = resolveYouTubeFormatUrl(fmt, cipherOps) ?: return@mapNotNull null
+                    fmt to vUrl
                 }
-                .sortedByDescending { it.num("height") ?: 0.0 }
+                .sortedByDescending { (fmt, _) -> fmt.num("height") ?: 0.0 }
 
-            for (fmt in adaptiveVideos) {
+            for ((fmt, vUrl) in adaptiveVideos) {
                 val height = fmt.num("height")?.toInt() ?: continue
                 if (height < 240) continue
                 val qLabel = fmt.str("qualityLabel").orEmpty().ifBlank { "${height}p" }
                 val id = "yt_hd_${height}p"
                 if (options.any { it.resolutionLabel == qLabel }) continue
                 if (seenIds.add(id)) {
-                    val vUrl = fmt.str("url")!!
                     val vSize = fmt.str("contentLength")?.toLongOrNull() ?: extractGoogleVideoClen(vUrl)
                     options.add(
                         MediaQualityOption(

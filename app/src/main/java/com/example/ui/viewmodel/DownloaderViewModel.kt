@@ -43,6 +43,8 @@ class DownloaderViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var lastAutoResolvedUrl: String? = null
+    private var autoWebRetriedUrl: String? = null
+    private var pendingAutoDownloadOptionLabel: String? = null
 
     private fun isBusy(): Boolean {
         return when (_state.value) {
@@ -80,6 +82,8 @@ class DownloaderViewModel(
         _urlInput.value = extracted ?: pastedText.trim()
         _state.value = MediaDownloadState.Idle
         lastAutoResolvedUrl = null
+        autoWebRetriedUrl = null
+        pendingAutoDownloadOptionLabel = null
         if (extracted != null && !isBusy()) {
             resolveMedia()
         }
@@ -90,6 +94,8 @@ class DownloaderViewModel(
         _urlInput.value = extracted
         _state.value = MediaDownloadState.Idle
         lastAutoResolvedUrl = null
+        autoWebRetriedUrl = null
+        pendingAutoDownloadOptionLabel = null
         if (!isBusy()) {
             resolveMedia()
         }
@@ -98,11 +104,15 @@ class DownloaderViewModel(
     fun clearUrl() {
         _urlInput.value = ""
         lastAutoResolvedUrl = null
+        autoWebRetriedUrl = null
+        pendingAutoDownloadOptionLabel = null
         _state.value = MediaDownloadState.Idle
     }
 
     fun resolveMedia() {
         if (isBusy()) return
+        autoWebRetriedUrl = null
+        pendingAutoDownloadOptionLabel = null
         val mediaUrl = MediaPlatformParser.extractMediaUrl(_urlInput.value)
         if (mediaUrl == null) {
             _state.value = MediaDownloadState.Error(
@@ -149,12 +159,18 @@ class DownloaderViewModel(
             ?: resolvedUrl?.takeIf { it.isNotBlank() }
             ?: _urlInput.value.trim()
         val info = MediaPlatformParser.parseBridgeMediaJson(jsonPayload, targetUrl)
+        val autoLabel = pendingAutoDownloadOptionLabel
+        pendingAutoDownloadOptionLabel = null
         if (info == null || info.options.isEmpty()) {
             lastAutoResolvedUrl = null
             _state.value = MediaDownloadState.Error(
                 message = "No playable video or image stream found on this page.",
                 canRetryWithBrowser = true,
             )
+        } else if (autoLabel != null) {
+            val matched = info.options.firstOrNull { it.resolutionLabel == autoLabel } ?: info.options.first()
+            _state.value = MediaDownloadState.Ready(info)
+            downloadOption(info, matched)
         } else {
             _state.value = MediaDownloadState.Ready(info)
         }
@@ -162,11 +178,13 @@ class DownloaderViewModel(
 
     fun onBridgeMediaError(message: String) {
         lastAutoResolvedUrl = null
+        pendingAutoDownloadOptionLabel = null
         _state.value = MediaDownloadState.Error(message = message, canRetryWithBrowser = true)
     }
 
     fun cancelWebExtractor() {
         lastAutoResolvedUrl = null
+        pendingAutoDownloadOptionLabel = null
         _state.value = MediaDownloadState.Idle
     }
 
@@ -202,6 +220,7 @@ class DownloaderViewModel(
                         _state.value = MediaDownloadState.Saving
                     },
                 )
+                pendingAutoDownloadOptionLabel = null
                 _state.value = MediaDownloadState.Success(
                     media = saved.entity,
                     savedToPublicGallery = saved.savedToPublicGallery,
@@ -209,10 +228,27 @@ class DownloaderViewModel(
                 )
             } catch (e: Exception) {
                 lastAutoResolvedUrl = null
-                _state.value = MediaDownloadState.Error(
-                    message = e.message ?: "Download failed. Try another quality or re-open the link.",
-                    canRetryWithBrowser = true,
-                )
+                val alreadyFromBridge = option.id.startsWith("bridge_", ignoreCase = true)
+                if (!alreadyFromBridge &&
+                    info.platform == MediaPlatform.YOUTUBE &&
+                    autoWebRetriedUrl != info.sourceUrl
+                ) {
+                    autoWebRetriedUrl = info.sourceUrl
+                    pendingAutoDownloadOptionLabel = option.resolutionLabel
+                    val webUrl = MediaPlatformParser.extractYouTubeVideoId(info.sourceUrl)
+                        ?.let { "https://m.youtube.com/watch?v=$it" }
+                        ?: info.sourceUrl
+                    _state.value = MediaDownloadState.NeedsWebExtraction(
+                        url = webUrl,
+                        platform = MediaPlatform.YOUTUBE,
+                    )
+                } else {
+                    pendingAutoDownloadOptionLabel = null
+                    _state.value = MediaDownloadState.Error(
+                        message = e.message ?: "Download failed. Try another quality or re-open the link.",
+                        canRetryWithBrowser = true,
+                    )
+                }
             }
         }
     }

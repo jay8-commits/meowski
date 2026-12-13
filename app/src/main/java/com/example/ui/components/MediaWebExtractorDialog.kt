@@ -197,9 +197,19 @@ fun MediaWebExtractorDialog(
         }
 
         val normalized = when {
-            lower.contains("googlevideo.com/videoplayback") -> resourceUrl
-                .replace(Regex("""\?(?:range|rn|rbuf)=[^&]+&"""), "?")
-                .replace(Regex("""[?&](?:range|rn|rbuf)=[^&]+"""), "")
+            lower.contains("googlevideo.com/videoplayback") -> {
+                val rangeSigned = Regex("""[?&]sparams=[^&]*\brange\b""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(resourceUrl)
+                if (rangeSigned) {
+                    resourceUrl
+                        .replace(Regex("""\?(?:rn|rbuf)=[^&]+&"""), "?")
+                        .replace(Regex("""[?&](?:rn|rbuf)=[^&]+"""), "")
+                } else {
+                    resourceUrl
+                        .replace(Regex("""\?(?:range|rn|rbuf)=[^&]+&"""), "?")
+                        .replace(Regex("""[?&](?:range|rn|rbuf)=[^&]+"""), "")
+                }
+            }
             lower.contains("fbcdn.net/v/") || lower.contains("cdninstagram.com/v/") -> resourceUrl
                 .replace(Regex("""\?(?:bytestart|byteend)=[^&]+&"""), "?")
                 .replace(Regex("""[?&](?:bytestart|byteend)=[^&]+"""), "")

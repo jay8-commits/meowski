@@ -67,16 +67,20 @@ class MediaDownloaderService(
         .build()
 
     private val mirrorClient = client.newBuilder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private val sessionCookies = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     @Volatile
     private var cachedYtVisitorData: String? = null
     @Volatile
+    private var cachedYtNativeVisitorData: String? = null
+    @Volatile
     private var cachedYtSts: Int? = null
+    @Volatile
+    private var cachedYtPlayerJsUrl: String? = null
     @Volatile
     private var cachedYtTokensAtMs: Long = 0L
 
@@ -181,6 +185,9 @@ class MediaDownloaderService(
             Regex(""""sts"\s*:\s*(\d+)""").find(embedHtml)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
                 sts = it
             }
+            YouTubeCipherSolver.extractPlayerJsUrl(embedHtml)?.let { jsUrl ->
+                cachedYtPlayerJsUrl = jsUrl
+            }
         }
 
         cachedYtVisitorData = visitor
@@ -189,11 +196,55 @@ class MediaDownloaderService(
         return visitor to sts
     }
 
+    private fun fetchYouTubeNativeVisitorData(): String? {
+        val now = System.currentTimeMillis()
+        cachedYtNativeVisitorData?.takeIf { now - cachedYtTokensAtMs < 10 * 60_000L }?.let { return it }
+        val payload = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.71.26","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"}}}"""
+        val req = Request.Builder()
+            .url("https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Content-Type", "application/json")
+            .header("X-YouTube-Client-Name", "28")
+            .header("X-YouTube-Client-Version", "1.71.26")
+            .header("X-Goog-Api-Format-Version", "2")
+            .header("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip")
+            .build()
+        val fetched = runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                Regex(""""visitorData"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+        if (fetched != null) cachedYtNativeVisitorData = fetched
+        return fetched ?: cachedYtVisitorData
+    }
+
+    private fun fetchYouTubeCipherOps(videoId: String, htmlHint: String = ""): List<YouTubeCipherSolver.CipherOp>? {
+        var jsUrl = htmlHint.takeIf { it.isNotBlank() }?.let { YouTubeCipherSolver.extractPlayerJsUrl(it) }
+            ?: cachedYtPlayerJsUrl
+        if (jsUrl == null) {
+            val (_, embedHtml) = fetchTextWithBrowserNavHeaders("https://www.youtube.com/embed/$videoId", desktopUa)
+            jsUrl = YouTubeCipherSolver.extractPlayerJsUrl(embedHtml)
+        }
+        if (jsUrl == null) {
+            val (_, watchHtml) = fetchTextWithBrowserNavHeaders("https://www.youtube.com/watch?v=$videoId", desktopUa)
+            jsUrl = YouTubeCipherSolver.extractPlayerJsUrl(watchHtml)
+        }
+        if (jsUrl == null) return null
+        cachedYtPlayerJsUrl = jsUrl
+        return YouTubeCipherSolver.getOrParseProgram(jsUrl) {
+            fetchText(jsUrl, desktopUa, "application/javascript,*/*").second
+        }
+    }
+
     private suspend fun resolveYouTube(url: String): MediaResolveOutcome {
         val videoId = MediaPlatformParser.extractYouTubeVideoId(url)
             ?: return MediaResolveOutcome.NeedsWebExtraction(url, MediaPlatform.YOUTUBE)
 
         val (visitorData, sts) = fetchYouTubeSessionTokens(videoId)
+        val nativeVisitor = fetchYouTubeNativeVisitorData()
+        val nativeVisitorField = nativeVisitor?.let { ""","visitorData":"$it"""" }.orEmpty()
         val visitorField = visitorData?.let { ""","visitorData":"$it"""" }.orEmpty()
         val playbackCtxField = sts?.let {
             ""","playbackContext":{"contentPlaybackContext":{"signatureTimestamp":$it,"html5Preference":"HTML5_PREF_WANTS"}}"""
@@ -204,6 +255,7 @@ class MediaDownloaderService(
             val clientVersion: String,
             val userAgent: String,
             val isNativeClient: Boolean,
+            val apiHost: String,
             val bodyJson: String,
         )
 
@@ -211,29 +263,33 @@ class MediaDownloaderService(
             InnerTubeClient(
                 clientIdHeader = "28",
                 clientVersion = "1.71.26",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 14; eureka-user Build/UP1A.231005.007.A1) gzip",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 isNativeClient = true,
-                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.71.26","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"14","androidSdkVersion":34,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                apiHost = "https://youtubei.googleapis.com",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.71.26","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
                 clientIdHeader = "28",
-                clientVersion = "1.62.27",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                clientVersion = "1.65.10",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 isNativeClient = true,
-                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.62.27","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                apiHost = "https://youtubei.googleapis.com",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.65.10","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
-                clientIdHeader = "30",
-                clientVersion = "1.9",
-                userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 14; en_US) gzip",
+                clientIdHeader = "28",
+                clientVersion = "1.47.48",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.47.48 (Linux; U; Android 10; Quest 2 Build/QQ3A.200805.001) gzip",
                 isNativeClient = true,
-                bodyJson = """{"context":{"client":{"clientName":"ANDROID_TESTSUITE","clientVersion":"1.9","androidSdkVersion":34,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                apiHost = "https://youtubei.googleapis.com",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.47.48","deviceMake":"Oculus","deviceModel":"Quest","osName":"Android","osVersion":"10","androidSdkVersion":29,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
                 clientIdHeader = "7",
                 clientVersion = "7.20250401.14.00",
                 userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
                 isNativeClient = false,
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"TVHTML5","clientVersion":"7.20250401.14.00","hl":"en","gl":"US"$visitorField}},"videoId":"$videoId"$playbackCtxField,"contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -241,6 +297,7 @@ class MediaDownloaderService(
                 clientVersion = "2.0",
                 userAgent = desktopUa,
                 isNativeClient = false,
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"en","gl":"US"$visitorField},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId"$playbackCtxField,"contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
@@ -248,48 +305,69 @@ class MediaDownloaderService(
                 clientVersion = "1.20250401.01.00",
                 userAgent = desktopUa,
                 isNativeClient = false,
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"WEB_EMBEDDED_PLAYER","clientVersion":"1.20250401.01.00","hl":"en","gl":"US"$visitorField},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId"$playbackCtxField,"contentCheckOk":true,"racyCheckOk":true}""",
+            ),
+            InnerTubeClient(
+                clientIdHeader = "30",
+                clientVersion = "1.9",
+                userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 14; en_US) gzip",
+                isNativeClient = true,
+                apiHost = "https://youtubei.googleapis.com",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID_TESTSUITE","clientVersion":"1.9","androidSdkVersion":34,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
                 clientIdHeader = "5",
                 clientVersion = "20.14.2",
                 userAgent = "com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
                 isNativeClient = true,
-                bodyJson = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.14.2","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                apiHost = "https://youtubei.googleapis.com",
+                bodyJson = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.14.2","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82","hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
                 clientIdHeader = "14",
                 clientVersion = "24.30.100",
                 userAgent = "com.google.android.apps.youtube.creator/24.30.100 (Linux; U; Android 15; en_US; Pixel 9 Build/AP3A.241005.015) gzip",
                 isNativeClient = true,
-                bodyJson = """{"context":{"client":{"clientName":"ANDROID_CREATOR","clientVersion":"24.30.100","androidSdkVersion":35,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                apiHost = "https://youtubei.googleapis.com",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID_CREATOR","clientVersion":"24.30.100","androidSdkVersion":35,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
                 clientIdHeader = "3",
                 clientVersion = "20.10.38",
                 userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 15; en_US; Pixel 9 Build/AP3A.241005.015) gzip",
                 isNativeClient = true,
-                bodyJson = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.10.38","androidSdkVersion":35,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                apiHost = "https://youtubei.googleapis.com",
+                bodyJson = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.10.38","androidSdkVersion":35,"hl":"en","gl":"US"$nativeVisitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
             ),
             InnerTubeClient(
                 clientIdHeader = "2",
                 clientVersion = "2.20250401.01.00",
                 userAgent = mobileUa,
                 isNativeClient = false,
+                apiHost = "https://www.youtube.com",
                 bodyJson = """{"context":{"client":{"clientName":"MWEB","clientVersion":"2.20250401.01.00","hl":"en","gl":"US"$visitorField}},"videoId":"$videoId"$playbackCtxField,"contentCheckOk":true,"racyCheckOk":true}""",
             ),
         )
 
+        var lazyCipherOps: List<YouTubeCipherSolver.CipherOp>? = null
+        var cipherFetched = false
+
         for (ytClient in clients) {
             val body = ytClient.bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType())
             val reqBuilder = Request.Builder()
-                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .url("${ytClient.apiHost}/youtubei/v1/player?prettyPrint=false")
                 .post(body)
                 .header("Content-Type", "application/json")
                 .header("X-YouTube-Client-Name", ytClient.clientIdHeader)
                 .header("X-YouTube-Client-Version", ytClient.clientVersion)
+                .header("X-Goog-Api-Format-Version", "2")
                 .header("User-Agent", ytClient.userAgent)
-            if (!ytClient.isNativeClient) {
+            if (ytClient.isNativeClient) {
+                if (!nativeVisitor.isNullOrBlank()) {
+                    reqBuilder.header("X-Goog-Visitor-Id", nativeVisitor)
+                }
+            } else {
                 reqBuilder.header("Origin", "https://www.youtube.com")
                 reqBuilder.header("Referer", "https://www.youtube.com/")
                 if (!visitorData.isNullOrBlank()) {
@@ -298,29 +376,50 @@ class MediaDownloaderService(
             }
 
             val clientReferer = if (ytClient.isNativeClient) null else "https://www.youtube.com/"
-            val parsed = runCatching {
+            val rawJson = runCatching {
                 client.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val json = resp.body?.string().orEmpty()
-                    MediaPlatformParser.parseYouTubePlayerJson(json, url, ytClient.userAgent, clientReferer)
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
                 }
-            }.getOrNull()
+            }.getOrDefault("")
 
-            if (parsed != null) {
-                val verified = filterReachableYouTubeOptions(parsed, ytClient.userAgent)
-                if (verified != null) {
-                    return MediaResolveOutcome.Success(verified)
+            if (rawJson.isNotBlank()) {
+                if (!cipherFetched && MediaPlatformParser.hasYouTubeSignatureCipher(rawJson)) {
+                    cipherFetched = true
+                    lazyCipherOps = fetchYouTubeCipherOps(videoId)
+                }
+                val parsed = MediaPlatformParser.parseYouTubePlayerJson(
+                    json = rawJson,
+                    sourceUrl = url,
+                    clientUserAgent = ytClient.userAgent,
+                    clientReferer = clientReferer,
+                    cipherOps = lazyCipherOps,
+                )
+                if (parsed != null) {
+                    val verified = filterReachableYouTubeOptions(parsed, ytClient.userAgent)
+                    if (verified != null) {
+                        return MediaResolveOutcome.Success(verified)
+                    }
                 }
             }
         }
 
-        // Fallback 1: Watch HTML ytInitialPlayerResponse (only if stream URLs verify reachable)
+        // Fallback 1: Watch HTML ytInitialPlayerResponse (supports both direct URLs and base.js signatureCipher)
         val html = fetchTextWithBrowserNavHeaders("https://www.youtube.com/watch?v=$videoId&bpctr=9999999999&has_verified=1", desktopUa).second
         val marker = "var ytInitialPlayerResponse = "
         val start = html.indexOf(marker)
         if (start >= 0) {
             extractJsonBlock(html, start + marker.length)?.let { json ->
-                MediaPlatformParser.parseYouTubePlayerJson(json, url, desktopUa, "https://www.youtube.com/")?.let { parsed ->
+                if (!cipherFetched && MediaPlatformParser.hasYouTubeSignatureCipher(json)) {
+                    cipherFetched = true
+                    lazyCipherOps = fetchYouTubeCipherOps(videoId, html)
+                }
+                MediaPlatformParser.parseYouTubePlayerJson(
+                    json = json,
+                    sourceUrl = url,
+                    clientUserAgent = desktopUa,
+                    clientReferer = "https://www.youtube.com/",
+                    cipherOps = lazyCipherOps,
+                )?.let { parsed ->
                     filterReachableYouTubeOptions(parsed, desktopUa)?.let { verified ->
                         return MediaResolveOutcome.Success(verified)
                     }
@@ -342,11 +441,14 @@ class MediaDownloaderService(
             "https://pipedapi.kavin.rocks",
             "https://pipedapi.adminforge.de",
             "https://api.piped.private.coffee",
+            "https://pipedapi.leptons.xyz",
         )
         val invidiousInstances = listOf(
             "https://inv.nadeko.net",
             "https://invidious.nerdvpn.de",
             "https://yewtu.be",
+            "https://inv.tux.pizza",
+            "https://invidious.jing.rocks",
         )
         val cobaltInstances = listOf(
             "https://api.cobalt.tools/",
@@ -877,17 +979,34 @@ class MediaDownloaderService(
 
             // Second-chance re-resolve if signed CDN URLs expired or were blocked
             if (!isUsableDownload(activeOption, downloadedOk, audioOk) && info.platform != MediaPlatform.OTHER) {
-                val fresh = resolveMedia(info.sourceUrl)
-                if (fresh is MediaResolveOutcome.Success) {
-                    val freshMatch = fresh.info.options.firstOrNull {
+                if (info.platform == MediaPlatform.YOUTUBE) {
+                    val vid = MediaPlatformParser.extractYouTubeVideoId(info.sourceUrl)
+                    val mirror = if (vid != null) tryYouTubeMirrorApis(vid, info.sourceUrl) else null
+                    val mirrorMatch = mirror?.options?.firstOrNull {
                         it.formatType == activeOption.formatType && it.resolutionLabel == activeOption.resolutionLabel
-                    } ?: fresh.info.options.firstOrNull { it.formatType == activeOption.formatType }
-                    if (freshMatch != null) {
-                        val freshAttempt = attemptDownload(freshMatch)
-                        if (isUsableDownload(freshMatch, freshAttempt.first, freshAttempt.second)) {
-                            activeOption = freshMatch
-                            downloadedOk = freshAttempt.first
-                            audioOk = freshAttempt.second
+                    } ?: mirror?.options?.firstOrNull { it.formatType == activeOption.formatType }
+                    if (mirrorMatch != null) {
+                        val mAttempt = attemptDownload(mirrorMatch)
+                        if (isUsableDownload(mirrorMatch, mAttempt.first, mAttempt.second)) {
+                            activeOption = mirrorMatch
+                            downloadedOk = mAttempt.first
+                            audioOk = mAttempt.second
+                        }
+                    }
+                }
+                if (!isUsableDownload(activeOption, downloadedOk, audioOk)) {
+                    val fresh = resolveMedia(info.sourceUrl)
+                    if (fresh is MediaResolveOutcome.Success) {
+                        val freshMatch = fresh.info.options.firstOrNull {
+                            it.formatType == activeOption.formatType && it.resolutionLabel == activeOption.resolutionLabel
+                        } ?: fresh.info.options.firstOrNull { it.formatType == activeOption.formatType }
+                        if (freshMatch != null) {
+                            val freshAttempt = attemptDownload(freshMatch)
+                            if (isUsableDownload(freshMatch, freshAttempt.first, freshAttempt.second)) {
+                                activeOption = freshMatch
+                                downloadedOk = freshAttempt.first
+                                audioOk = freshAttempt.second
+                            }
                         }
                     }
                 }
@@ -1030,6 +1149,17 @@ class MediaDownloaderService(
         return false
     }
 
+    private fun hasSignedRangeParam(url: String): Boolean =
+        Regex("""[?&]sparams=[^&]*\brange\b""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+
+    private fun buildGoogleVideoQueryRangeUrl(url: String, start: Long, end: Long): String {
+        val cleaned = url
+            .replace(Regex("""\?range=[^&]+&"""), "?")
+            .replace(Regex("""[?&]range=[^&]+"""), "")
+        val sep = if (cleaned.contains("?")) "&" else "?"
+        return "${cleaned}${sep}range=$start-$end"
+    }
+
     private fun downloadGoogleVideoChunked(
         url: String,
         referer: String?,
@@ -1043,6 +1173,9 @@ class MediaDownloaderService(
         var totalSize = Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
         var offset = 0L
         var lastEmit = 0L
+        val canUseQueryRange = !hasSignedRangeParam(url)
+        val usePostForQueryRange = url.contains("c=ANDROID", ignoreCase = true) || url.contains("c=IOS", ignoreCase = true)
+        var queryRangeMode = false
 
         return runCatching {
             targetFile.outputStream().use { out ->
@@ -1051,18 +1184,31 @@ class MediaDownloaderService(
                     val endByte = if (totalSize > 0L) minOf(offset + chunkBytes - 1L, totalSize - 1L) else (offset + chunkBytes - 1L)
                     var chunkDone = false
                     var attempt = 0
-                    while (!chunkDone && attempt < 2) {
+                    while (!chunkDone && attempt < 3) {
                         attempt++
                         val reqStartOffset = offset
                         val requestedSpan = endByte - reqStartOffset + 1L
-                        val req = buildDownloadRequest(url, referer, userAgent, attachWebCookies)
-                            .header("Range", "bytes=$reqStartOffset-$endByte")
-                            .build()
+                        val reqBuilder = if (queryRangeMode && canUseQueryRange) {
+                            val qUrl = buildGoogleVideoQueryRangeUrl(url, reqStartOffset, endByte)
+                            val b = buildDownloadRequest(qUrl, referer, userAgent, attachWebCookies)
+                            if (usePostForQueryRange) {
+                                b.post(byteArrayOf(0x78, 0x00).toRequestBody("application/octet-stream".toMediaType()))
+                            }
+                            b
+                        } else {
+                            buildDownloadRequest(url, referer, userAgent, attachWebCookies)
+                                .header("Range", "bytes=$reqStartOffset-$endByte")
+                        }
+                        val req = reqBuilder.build()
                         val result = runCatching {
                             client.newCall(req).execute().use { resp ->
                                 if (resp.code == 416 && offset > 0L) {
                                     totalSize = offset
                                     return@use 1
+                                }
+                                if (resp.code == 403 && !queryRangeMode && canUseQueryRange) {
+                                    queryRangeMode = true
+                                    return@use 0
                                 }
                                 if (!resp.isSuccessful && resp.code != 206) {
                                     lastError.set("HTTP ${resp.code}")
@@ -1076,7 +1222,7 @@ class MediaDownloaderService(
                                 val rangeTotal = contentRange.substringAfter("/", "").toLongOrNull()
                                 if (rangeTotal != null && rangeTotal > 0L) {
                                     totalSize = rangeTotal
-                                } else if (resp.code == 200) {
+                                } else if (resp.code == 200 && !queryRangeMode) {
                                     val fullLen = resp.body?.contentLength() ?: -1L
                                     if (fullLen > 0L) totalSize = fullLen
                                 }
@@ -1096,7 +1242,7 @@ class MediaDownloaderService(
                                         }
                                     }
                                 }
-                                if (resp.code == 200 || (totalSize < 0L && bytesThisCall < requestedSpan)) {
+                                if ((resp.code == 200 && !queryRangeMode) || (totalSize < 0L && bytesThisCall < requestedSpan)) {
                                     totalSize = offset
                                 }
                                 if (bytesThisCall == 0L && totalSize < 0L) {
@@ -1424,17 +1570,65 @@ class MediaDownloaderService(
         userAgent: String,
         attachWebCookies: Boolean,
     ): Boolean {
-        return runCatching {
+        val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true) ||
+            url.contains("/latest_version?", ignoreCase = true)
+        val clen = Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
+        val probeRange = if (isGoogleVideo && (clen < 0L || clen > 131_072L)) {
+            "bytes=65536-98303"
+        } else if (isGoogleVideo) {
+            "bytes=0-16383"
+        } else {
+            "bytes=0-1023"
+        }
+
+        val headerProbeOk = runCatching {
             val req = buildDownloadRequest(url, referer, userAgent, attachWebCookies)
-                .header("Range", "bytes=0-1023")
+                .header("Range", probeRange)
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) return@use false
                 if (isTextErrorContentType(resp.header("Content-Type"))) return@use false
-                val firstByte = resp.body?.byteStream()?.read() ?: -1
-                firstByte >= 0
+                val stream = resp.body?.byteStream() ?: return@use false
+                val minBytes = if (isGoogleVideo) 2048 else 1
+                val buf = ByteArray(4096)
+                var totalRead = 0
+                while (totalRead < minBytes) {
+                    val r = stream.read(buf)
+                    if (r < 0) break
+                    totalRead += r
+                }
+                totalRead > 0
             }
         }.getOrDefault(false)
+
+        if (headerProbeOk) return true
+
+        // Some YouTube clients accept &range= query param when HTTP Range header returns 403
+        if (isGoogleVideo && !hasSignedRangeParam(url)) {
+            val qUrl = buildGoogleVideoQueryRangeUrl(url, 0L, 16383L)
+            val usePost = url.contains("c=ANDROID", ignoreCase = true) || url.contains("c=IOS", ignoreCase = true)
+            return runCatching {
+                val b = buildDownloadRequest(qUrl, referer, userAgent, attachWebCookies)
+                if (usePost) {
+                    b.post(byteArrayOf(0x78, 0x00).toRequestBody("application/octet-stream".toMediaType()))
+                }
+                client.newCall(b.build()).execute().use { resp ->
+                    if (!resp.isSuccessful && resp.code != 206) return@use false
+                    if (isTextErrorContentType(resp.header("Content-Type"))) return@use false
+                    val stream = resp.body?.byteStream() ?: return@use false
+                    val buf = ByteArray(4096)
+                    var totalRead = 0
+                    while (totalRead < 2048) {
+                        val r = stream.read(buf)
+                        if (r < 0) break
+                        totalRead += r
+                    }
+                    totalRead > 0
+                }
+            }.getOrDefault(false)
+        }
+
+        return false
     }
 
     private fun isTextErrorContentType(contentType: String?): Boolean {

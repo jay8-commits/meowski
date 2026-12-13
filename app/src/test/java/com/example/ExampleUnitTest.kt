@@ -648,6 +648,71 @@ class ExampleUnitTest {
         val (_, ytDeduped) = com.example.data.media.VideoHarvesterParser.parseBridgeHarvestJson(ytDupBridge)
         assertEquals(1, ytDeduped.size)
         assertEquals("https://www.youtube.com/watch?v=zoU6TnMiUFk", ytDeduped[0].sourceUrl)
+
+        // 9. YouTube base.js signatureCipher solver & player JSON deciphering
+        val mockPlayerHtml = """<script src="/s/player/a1b2c3d4/player_ias.vflset/en_US/base.js"></script>"""
+        assertEquals(
+            "https://www.youtube.com/s/player/a1b2c3d4/player_ias.vflset/en_US/base.js",
+            com.example.data.media.YouTubeCipherSolver.extractPlayerJsUrl(mockPlayerHtml),
+        )
+        val mockBaseJs = """
+            var Xy={
+              ab:function(a){a.reverse()},
+              cd:function(a,b){a.splice(0,b)},
+              ef:function(a,b){var c=a[0];a[0]=a[b%a.length];a[b%a.length]=c}
+            };
+            var deSig=function(a){a=a.split("");Xy.cd(a,1);Xy.ab(a);Xy["ef"](a,2);return a.join("")};
+        """.trimIndent()
+        val ops = com.example.data.media.YouTubeCipherSolver.parseCipherOperations(mockBaseJs)
+        assertNotNull(ops)
+        assertEquals(3, ops!!.size)
+        // Input: "012345" -> splice(1) "12345" -> reverse "54321" -> swap(2) swaps [0] and [2]: "34521"
+        assertEquals("34521", com.example.data.media.YouTubeCipherSolver.executeOps("012345", ops))
+
+        val cipherYtJson = """
+            {
+              "videoDetails": {
+                "title": "Ciphered Video",
+                "author": "Test Creator",
+                "lengthSeconds": "45"
+              },
+              "streamingData": {
+                "formats": [
+                  {
+                    "itag": 18,
+                    "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                    "qualityLabel": "360p",
+                    "height": 360,
+                    "signatureCipher": "s=012345&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D18"
+                  }
+                ],
+                "adaptiveFormats": [
+                  {
+                    "itag": 137,
+                    "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                    "qualityLabel": "1080p",
+                    "height": 1080,
+                    "signatureCipher": "s=012345&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D137"
+                  },
+                  {
+                    "itag": 140,
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 128000,
+                    "signatureCipher": "s=012345&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D140"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val decipheredInfo = MediaPlatformParser.parseYouTubePlayerJson(
+            json = cipherYtJson,
+            sourceUrl = "https://www.youtube.com/watch?v=eAnGzs99sdk",
+            cipherOps = ops,
+        )
+        assertNotNull(decipheredInfo)
+        val hdOpt = decipheredInfo!!.options.first { it.resolutionLabel == "1080p" }
+        assertEquals("https://rr1.googlevideo.com/videoplayback?itag=137&sig=34521", hdOpt.downloadUrl)
+        assertEquals("https://rr1.googlevideo.com/videoplayback?itag=140&sig=34521", hdOpt.pairedAudioUrl)
     }
 
     @Test

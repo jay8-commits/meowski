@@ -270,8 +270,8 @@ object MediaDomScripts {
               }
             }
 
-            // 6. On YouTube, check hooked player JSON or window.ytInitialPlayerResponse
-            if (isYouTube && window.__gdYtTicks >= 4 && candidates.length === 0) {
+            // 6. On YouTube, check hooked player JSON after giving live videoplayback sniffing + embed switch time to run
+            if (isYouTube && window.__gdYtTicks >= 8 && candidates.length === 0) {
               var pr = window.__gdYtPlayerResponse || window.ytInitialPlayerResponse;
               var sd = pr && pr.streamingData;
               var hasDirectUrl = sd && (
