@@ -92,7 +92,6 @@ import com.example.R
 import com.example.data.local.ConvertedPdfEntity
 import com.example.domain.model.ConversionState
 import com.example.domain.model.PageSizeFormat
-import com.example.ui.components.WebVerificationSheet
 import com.example.ui.viewmodel.ConvertViewModel
 import kotlinx.coroutines.launch
 
@@ -169,18 +168,6 @@ fun ConvertScreen(
         if (err != null) {
             snackbarHostState.showSnackbar(err.message)
         }
-    }
-
-    if (conversionState is ConversionState.NeedsInteractiveVerification) {
-        val verifyState = conversionState as ConversionState.NeedsInteractiveVerification
-        WebVerificationSheet(
-            url = verifyState.url,
-            onExtractedJson = { json, resolvedUrl ->
-                viewModel.onBrowserBridgeExtracted(json, resolvedUrl)
-            },
-            onError = { msg -> viewModel.onBrowserVerificationFailed(msg) },
-            onDismiss = { viewModel.cancelInteractiveVerification() },
-        )
     }
 
     Box(

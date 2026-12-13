@@ -233,7 +233,8 @@ class ExampleUnitTest {
         // Pinterest HLS -> MP4 fallback candidate derivation
         val pinHlsHtml = """{"url":"https:\/\/v1.pinimg.com\/videos\/iht\/hls\/12\/34\/clip.m3u8"}"""
         val pinMp4Candidates = MediaPlatformParser.extractPinterestHlsToMp4Candidates(pinHlsHtml)
-        assertEquals(listOf("https://v1.pinimg.com/videos/mc/720p/12/34/clip.mp4"), pinMp4Candidates)
+        assertEquals("https://v1.pinimg.com/videos/mc/720p/12/34/clip.mp4", pinMp4Candidates.first())
+        assertTrue(pinMp4Candidates.contains("https://v1.pinimg.com/videos/mc/expMp4/12/34/clip.mp4"))
 
         // Bridge JSON preserves pairedAudioUrl, userAgent, and referer for WebView-intercepted YouTube
         val bridgeYtJson = """
@@ -423,6 +424,230 @@ class ExampleUnitTest {
         assertEquals("https://www.facebook.com/reel/12345678/", bItems[1].sourceUrl)
         assertNull(bItems[1].directMediaUrl)
         assertEquals("https://cdn.example.com/clip.mp4", bItems[2].directMediaUrl)
+    }
+
+    @Test
+    fun `bare url normalization, cross-platform harvester parsers, pinterest hls paths, and fb sibling-id guard work accurately`() {
+        // 1. Bare URL normalization (missing https:// scheme)
+        assertEquals(
+            "https://chatgpt.com/share/6741f9ab-1234-8000-abcd-ef0123456789",
+            ChatGptShareParser.extractValidShareUrl("chatgpt.com/share/6741f9ab-1234-8000-abcd-ef0123456789"),
+        )
+        assertEquals(
+            "https://youtu.be/dQw4w9WgXcQ",
+            MediaPlatformParser.extractMediaUrl("youtu.be/dQw4w9WgXcQ"),
+        )
+        assertEquals(
+            "https://instagram.com/creator/reels",
+            com.example.data.media.VideoHarvesterParser.extractUrl("instagram.com/creator/reels"),
+        )
+
+        // 2. Instagram profile JSON parser extracts videos and skips non-video images
+        val igProfileJson = """
+            {
+              "data": {
+                "user": {
+                  "username": "samplecreator",
+                  "full_name": "Sample Creator",
+                  "edge_owner_to_timeline_media": {
+                    "edges": [
+                      {
+                        "node": {
+                          "shortcode": "REEL123",
+                          "is_video": true,
+                          "video_url": "https:\/\/cdninstagram.com\/v\/reel123.mp4",
+                          "display_url": "https:\/\/cdninstagram.com\/v\/thumb123.jpg",
+                          "video_duration": 24,
+                          "edge_media_to_caption": { "edges": [{ "node": { "text": "Morning routine" } }] }
+                        }
+                      },
+                      {
+                        "node": {
+                          "shortcode": "PHOTO456",
+                          "is_video": false,
+                          "display_url": "https:\/\/cdninstagram.com\/v\/photo456.jpg"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val (igTitle, igItems) = com.example.data.media.VideoHarvesterParser.parseInstagramProfileJson(
+            igProfileJson,
+            "https://www.instagram.com/samplecreator/reels/",
+        )
+        assertEquals("Sample Creator", igTitle)
+        assertEquals(1, igItems.size)
+        assertEquals("https://www.instagram.com/reel/REEL123/", igItems[0].sourceUrl)
+        assertEquals("https://cdninstagram.com/v/reel123.mp4", igItems[0].directMediaUrl)
+        assertEquals("0:24", igItems[0].durationLabel)
+
+        // 3. Twitter/X syndication HTML parser extracts highest-bitrate MP4 + canonical status URL
+        val xSyndHtml = """
+            <html><body><script id="__NEXT_DATA__" type="application/json">
+            {
+              "props": {
+                "pageProps": {
+                  "timeline": {
+                    "entries": [
+                      {
+                        "content": {
+                          "tweet": {
+                            "id_str": "189000111222",
+                            "full_text": "Launch demo clip",
+                            "user": { "name": "Tech Lead", "screen_name": "techlead" },
+                            "mediaDetails": [
+                              {
+                                "type": "video",
+                                "media_url_https": "https://pbs.twimg.com/thumb.jpg",
+                                "video_info": {
+                                  "duration_millis": 15000,
+                                  "variants": [
+                                    { "content_type": "video/mp4", "bitrate": 432000, "url": "https://video.twimg.com/low.mp4" },
+                                    { "content_type": "video/mp4", "bitrate": 2176000, "url": "https://video.twimg.com/high.mp4" },
+                                    { "content_type": "application/x-mpegURL", "url": "https://video.twimg.com/pl.m3u8" }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            </script></body></html>
+        """.trimIndent()
+        val (xTitle, xItems) = com.example.data.media.VideoHarvesterParser.parseTwitterSyndicationHtml(
+            xSyndHtml,
+            "https://x.com/techlead",
+        )
+        assertEquals("Tech Lead (@techlead)", xTitle)
+        assertEquals(1, xItems.size)
+        assertEquals("https://x.com/techlead/status/189000111222", xItems[0].sourceUrl)
+        assertEquals("https://video.twimg.com/high.mp4", xItems[0].directMediaUrl)
+        assertEquals("0:15", xItems[0].durationLabel)
+
+        // 4. Pinterest feed HTML parser extracts numeric pin IDs + nearby MP4s and ignores non-pin links
+        val pinFeedHtml = """
+            <html><head><title>Motion Board | Pinterest</title></head><body>
+              <a href="/pin/create/button/">Create</a>
+              <div data-pin="/pin/987654321/">
+                <script>{"url":"https:\/\/v1.pinimg.com\/videos\/mc\/720p\/aa\/bb\/pin987.mp4"}</script>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val (pinFeedTitle, pinFeedItems) = com.example.data.media.VideoHarvesterParser.parsePinterestFeedHtml(
+            pinFeedHtml,
+            "https://www.pinterest.com/creator/motion-board/",
+        )
+        assertEquals("Motion Board", pinFeedTitle)
+        assertEquals(1, pinFeedItems.size)
+        assertEquals("https://www.pinterest.com/pin/987654321/", pinFeedItems[0].sourceUrl)
+        assertEquals("https://v1.pinimg.com/videos/mc/720p/aa/bb/pin987.mp4", pinFeedItems[0].directMediaUrl)
+
+        // 5. Reddit crosspost + reddit_video_preview + shreddit-post HTML feed fallback
+        val redditCrosspostJson = """
+            {
+              "data": {
+                "children": [
+                  {
+                    "data": {
+                      "title": "Crossposted Clip",
+                      "permalink": "/r/clips/comments/abc1/crossposted/",
+                      "subreddit_name_prefixed": "r/clips",
+                      "crosspost_parent_list": [
+                        {
+                          "preview": {
+                            "reddit_video_preview": {
+                              "duration": 19,
+                              "fallback_url": "https://v.redd.it/xyz/CMAF_480.mp4"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val (rdCrossTitle, rdCrossItems) = com.example.data.media.VideoHarvesterParser.parseRedditSubredditJson(
+            redditCrosspostJson,
+            "https://www.reddit.com/r/clips/",
+        )
+        assertEquals("r/clips Videos", rdCrossTitle)
+        assertEquals(1, rdCrossItems.size)
+        assertEquals("https://www.reddit.com/r/clips/comments/abc1/crossposted/", rdCrossItems[0].sourceUrl)
+        assertEquals("0:19", rdCrossItems[0].durationLabel)
+
+        val shredditHtml = """
+            <html><head><title>r/videos</title></head><body>
+              <shreddit-post post-type="video" post-title="Clean Video Post" permalink="/r/videos/comments/99zz/clean_video/"></shreddit-post>
+              <shreddit-post post-type="image" post-title="Image Only" permalink="/r/videos/comments/88yy/image_only/"></shreddit-post>
+            </body></html>
+        """.trimIndent()
+        val (_, rdHtmlItems) = com.example.data.media.VideoHarvesterParser.parseRedditHtmlFeed(
+            shredditHtml,
+            "https://www.reddit.com/r/videos/",
+        )
+        assertEquals(1, rdHtmlItems.size)
+        assertEquals("https://www.reddit.com/r/videos/comments/99zz/clean_video/", rdHtmlItems[0].sourceUrl)
+        assertEquals("Clean Video Post", rdHtmlItems[0].title)
+
+        // 6. Facebook strict sibling-ID guard refuses to hijack unrelated suggested video when target has no stream
+        val fbSiblingOnlyHtml = """
+            <html><body>
+              <script>{"id":"111222333","browser_native_hd_url":"https:\/\/video.xx.fbcdn.net\/suggested_wrong_reel.mp4"}</script>
+              <script>{"id":"555666777","permalink_url":"https:\/\/www.facebook.com\/reel\/555666777\/"}</script>
+            </body></html>
+        """.trimIndent()
+        val fbBlocked = MediaPlatformParser.parseSocialHtml(
+            fbSiblingOnlyHtml,
+            "https://www.facebook.com/reel/555666777/",
+            MediaPlatform.FACEBOOK,
+        )
+        assertNull("Expected null rather than hijacking sibling video 111222333", fbBlocked)
+
+        // 7. Pinterest /iht/exphls/ and /exphls/ candidate derivation
+        val ihtExpCandidates = MediaPlatformParser.extractPinterestHlsToMp4Candidates(
+            """{"url":"https:\/\/v1.pinimg.com\/videos\/iht\/exphls\/ab\/cd\/clip.m3u8"}""",
+        )
+        assertTrue(ihtExpCandidates.contains("https://v1.pinimg.com/videos/mc/expMp4/ab/cd/clip.mp4"))
+        assertTrue(ihtExpCandidates.contains("https://v1.pinimg.com/videos/iht/expMp4/ab/cd/clip.mp4"))
+
+        val expCandidates = MediaPlatformParser.extractPinterestHlsToMp4Candidates(
+            """{"url":"https:\/\/v1.pinimg.com\/videos\/exphls\/ef\/12\/clip.m3u8"}""",
+        )
+        assertEquals("https://v1.pinimg.com/videos/expMp4/ef/12/clip.mp4", expCandidates.first())
+        assertTrue(expCandidates.contains("https://v1.pinimg.com/videos/mc/expMp4/ef/12/clip.mp4"))
+
+        // 8. YouTube ID boundary check, Cobalt JSON fallback, and Harvester YouTube URL deduplication
+        assertEquals("zoU6TnMiUFk", MediaPlatformParser.extractYouTubeVideoId("https://youtu.be/zoU6TnMiUFk?si=abc"))
+        assertNull(MediaPlatformParser.extractYouTubeVideoId("https://www.youtube.com/results?prev=12345678901"))
+
+        val cobaltJson = """{"status":"tunnel","url":"https://cobalt.example/tunnel?t=123","filename":"sample_clip.mp4"}"""
+        val cobaltParsed = MediaPlatformParser.parseCobaltJson(cobaltJson, "https://youtu.be/zoU6TnMiUFk")
+        assertNotNull(cobaltParsed)
+        assertEquals("https://cobalt.example/tunnel?t=123", cobaltParsed!!.options[0].downloadUrl)
+
+        val ytDupBridge = """
+            {
+              "pageTitle": "YouTube Channel",
+              "items": [
+                { "sourceUrl": "https://www.youtube.com/watch?v=zoU6TnMiUFk&pp=ygU%3D", "title": "Main Clip" },
+                { "sourceUrl": "https://youtu.be/zoU6TnMiUFk?si=xyz", "title": "Main Clip Dup" },
+                { "sourceUrl": "https://www.youtube.com/shorts/zoU6TnMiUFk", "title": "Same ID Shorts" }
+              ]
+            }
+        """.trimIndent()
+        val (_, ytDeduped) = com.example.data.media.VideoHarvesterParser.parseBridgeHarvestJson(ytDupBridge)
+        assertEquals(1, ytDeduped.size)
+        assertEquals("https://www.youtube.com/watch?v=zoU6TnMiUFk", ytDeduped[0].sourceUrl)
     }
 
     @Test

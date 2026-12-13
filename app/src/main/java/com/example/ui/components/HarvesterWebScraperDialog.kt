@@ -88,14 +88,19 @@ fun HarvesterWebScraperDialog(
             staleTicks++
         }
         val autoGoal = (targetCount + 3).coerceAtMost(30)
-        if (pageFinished && (scrapedCount >= autoGoal || (staleTicks >= 4 && scrapedCount > 0))) {
+        if (pageFinished && (
+                scrapedCount >= autoGoal ||
+                    (staleTicks >= 4 && scrapedCount >= targetCount) ||
+                    (staleTicks >= 8 && scrapedCount > 0)
+                )
+        ) {
             finishWithLatest()
         }
     }
 
     LaunchedEffect(url) {
         var elapsed = 0L
-        while (!dispatched && elapsed < 16_000L) {
+        while (!dispatched && elapsed < 22_000L) {
             delay(900L)
             elapsed += 900L
             if (elapsed >= 6_000L && !pageFinished && lastMainFrameError != null && scrapedCount == 0) {
@@ -105,7 +110,7 @@ fun HarvesterWebScraperDialog(
             }
             val view = webViewRef ?: continue
             if (pageFinished) {
-                view.evaluateJavascript("window.scrollBy({top: 900, behavior: 'smooth'});", null)
+                view.evaluateJavascript("window.scrollBy({top: 1400, behavior: 'smooth'});", null)
             }
             if (pageFinished || elapsed >= 2_500L) {
                 view.evaluateJavascript(MediaDomScripts.HARVESTER_SCRAPE_JS, null)

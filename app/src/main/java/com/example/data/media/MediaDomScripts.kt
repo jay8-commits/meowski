@@ -64,11 +64,16 @@ object MediaDomScripts {
 
           var origFetch = window.fetch;
           if (origFetch) {
-            window.fetch = function() {
+            window.fetch = function(input) {
+              var reqUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
               return origFetch.apply(this, arguments).then(function(resp) {
                 try {
                   var ct = (resp.headers && resp.headers.get('content-type')) || '';
-                  if (ct.indexOf('json') !== -1 || ct.indexOf('text') !== -1 || ct.indexOf('javascript') !== -1) {
+                  if (reqUrl.indexOf('/youtubei/v1/player') !== -1) {
+                    resp.clone().json().then(function(data) {
+                      if (data && data.streamingData) window.__gdYtPlayerResponse = data;
+                    }).catch(function(){});
+                  } else if (ct.indexOf('json') !== -1 || ct.indexOf('text') !== -1 || ct.indexOf('javascript') !== -1) {
                     resp.clone().text().then(scanText).catch(function(){});
                   }
                 } catch (e) {}
@@ -80,13 +85,19 @@ object MediaDomScripts {
           var origOpen = XMLHttpRequest.prototype.open;
           var origSend = XMLHttpRequest.prototype.send;
           XMLHttpRequest.prototype.open = function(method, url) {
-            this.__gdUrl = url;
+            this.__gdUrl = String(url || '');
             return origOpen.apply(this, arguments);
           };
           XMLHttpRequest.prototype.send = function() {
             this.addEventListener('load', function() {
               try {
                 if (typeof this.responseText === 'string' && this.responseText.length < 3000000) {
+                  if ((this.__gdUrl || '').indexOf('/youtubei/v1/player') !== -1) {
+                    try {
+                      var parsed = JSON.parse(this.responseText);
+                      if (parsed && parsed.streamingData) window.__gdYtPlayerResponse = parsed;
+                    } catch (err) {}
+                  }
                   scanText(this.responseText);
                 }
               } catch (e) {}
@@ -233,7 +244,10 @@ object MediaDomScripts {
                 }
               }
               if (candidates.length === beforeCount) {
-                scanSlice(html);
+                var siblingMatches = targetToken ? (html.match(/"(?:id|video_id|videoId|shortcode|strong_id__)"\s*:\s*"/g) || []) : [];
+                if (siblingMatches.length <= 2) {
+                  scanSlice(html);
+                }
               }
             }
 
@@ -256,9 +270,9 @@ object MediaDomScripts {
               }
             }
 
-            // 6. On YouTube, wait briefly for BOTH video & audio videoplayback requests before fallback
-            if (isYouTube && window.__gdYtTicks >= 4 && candidates.length === 0 && window.ytInitialPlayerResponse) {
-              var pr = window.ytInitialPlayerResponse;
+            // 6. On YouTube, check hooked player JSON or window.ytInitialPlayerResponse
+            if (isYouTube && window.__gdYtTicks >= 4 && candidates.length === 0) {
+              var pr = window.__gdYtPlayerResponse || window.ytInitialPlayerResponse;
               var sd = pr && pr.streamingData;
               var hasDirectUrl = sd && (
                 (Array.isArray(sd.formats) && sd.formats.some(function(f){ return f && typeof f.url === 'string' && f.url.indexOf('http') === 0; })) ||
@@ -358,6 +372,10 @@ object MediaDomScripts {
               var mIg = u.match(/instagram\.com\/(?:[^\/]+\/)?(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i);
               if (mIg) return 'https://www.instagram.com/' + (mIg[1].toLowerCase() === 'reels' ? 'reel' : mIg[1].toLowerCase()) + '/' + mIg[2] + '/';
             }
+            if (low.indexOf('youtube.com') !== -1 || low.indexOf('youtu.be') !== -1) {
+              var mYt = u.match(/(?:[?&]v=|\/shorts\/|\/live\/|\/embed\/|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+              if (mYt) return 'https://www.youtube.com/watch?v=' + mYt[1];
+            }
             return u;
           }
 
@@ -367,9 +385,9 @@ object MediaDomScripts {
             var host = (window.location.hostname || '').toLowerCase();
             var isSocialHost = /(?:facebook\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com|reddit\.com|pinterest\.|threads\.)/.test(host);
 
-            // Auto-dismiss blocking cookie/login overlay on Facebook/YouTube so public feed links stay visible
+            // Auto-dismiss blocking cookie/login overlays so public feed links stay visible
             try {
-              var closeBtns = document.querySelectorAll('div[role="dialog"] [aria-label="Close"], div[role="dialog"] [aria-label="Decline optional cookies"], form[action*="consent"] button');
+              var closeBtns = document.querySelectorAll('div[role="dialog"] [aria-label="Close"], div[role="dialog"] [aria-label="Decline optional cookies"], [data-testid="xMigrationBottomBar"] button, form[action*="consent"] button, button[aria-label="Close"]');
               for (var c = 0; c < closeBtns.length; c++) {
                 if (typeof closeBtns[c].click === 'function') closeBtns[c].click();
               }
@@ -396,7 +414,7 @@ object MediaDomScripts {
             }
 
             // 1. Canonical video post anchors FIRST (handles YouTube, TikTok, Instagram, Facebook, Pinterest, X, Reddit, Vimeo, or direct .mp4 links)
-            var videoPathRe = /(\/watch\?v=|youtube\.com\/shorts\/|youtu\.be\/|tiktok\.com\/@[^\/]+\/video\/|instagram\.com\/(?:[^\/]+\/)?(?:reel|reels|p|tv)\/|facebook\.com\/(?:reel\/\d+|watch\/?\?v=\d+|video\.php\?v=\d+|[^\/]+\/videos\/|videos\/\d+)|fb\.watch\/|pinterest\.[^\/]+\/pin\/|x\.com\/[^\/]+\/status\/\d+|twitter\.com\/[^\/]+\/status\/\d+|reddit\.com\/r\/[^\/]+\/comments\/|vimeo\.com\/\d+|streamable\.com\/[A-Za-z0-9]+|\.(?:mp4|webm|mov|m4v)(?:\?|$))/i;
+            var videoPathRe = /(\/watch\?v=|youtube\.com\/shorts\/|youtu\.be\/|tiktok\.com\/@[^\/]+\/(?:video|photo)\/|instagram\.com\/(?:[^\/]+\/)?(?:reel|reels|p|tv)\/|facebook\.com\/(?:reel\/\d+|watch\/?\?v=\d+|video\.php\?v=\d+|[^\/]+\/videos\/|videos\/\d+)|fb\.watch\/|pinterest\.[^\/]+\/pin\/\d{6,}|(?:x\.com|twitter\.com)\/(?:[^\/]+|i)\/status\/\d+|reddit\.com\/r\/[^\/]+\/comments\/|vimeo\.com\/\d+|streamable\.com\/[A-Za-z0-9]+|\.(?:mp4|webm|mov|m4v)(?:\?|$))/i;
 
             document.querySelectorAll('a[href]').forEach(function(a) {
               var href = absUrl(a.getAttribute('href'));
@@ -412,8 +430,40 @@ object MediaDomScripts {
               addItem(href, isDirectMp4 ? href : '', label, thumb, '');
             });
 
-            // 2. Facebook DOM/JSON reel & video permalinks (m.facebook.com often attaches permalinks in hydrated HTML instead of <a> tags)
-            if (host.indexOf('facebook.com') !== -1) {
+            // 2. Platform hydration / DOM fallbacks when anchor tags aren't rendered yet
+            if (host.indexOf('tiktok.com') !== -1 && results.length < 3) {
+              try {
+                var rehydEl = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+                if (rehydEl && rehydEl.textContent) {
+                  var rehyd = JSON.parse(rehydEl.textContent);
+                  var userDetail = rehyd && rehyd.__DEFAULT_SCOPE__ && rehyd.__DEFAULT_SCOPE__['webapp.user-detail'];
+                  var list = userDetail && userDetail.itemList;
+                  var uname = userDetail && userDetail.userInfo && userDetail.userInfo.user && userDetail.userInfo.user.uniqueId;
+                  if (Array.isArray(list)) {
+                    list.forEach(function(it) {
+                      if (it && it.id) {
+                        var authorId = (it.author && it.author.uniqueId) || uname;
+                        if (authorId) {
+                          addItem('https://www.tiktok.com/@' + authorId + '/video/' + it.id, '', it.desc || ('TikTok Video ' + it.id), (it.video && it.video.cover) || '', '');
+                        }
+                      }
+                    });
+                  }
+                }
+              } catch (e) {}
+            }
+
+            if (host.indexOf('reddit.com') !== -1 && results.length < 3) {
+              document.querySelectorAll('shreddit-post[permalink]').forEach(function(el) {
+                var perm = el.getAttribute('permalink') || '';
+                var postType = (el.getAttribute('post-type') || '').toLowerCase();
+                if (perm && (postType === 'video' || el.innerHTML.indexOf('v.redd.it') !== -1)) {
+                  addItem(perm, '', el.getAttribute('post-title') || 'Reddit Video', '', '');
+                }
+              });
+            }
+
+            if (host.indexOf('facebook.com') !== -1 && results.length < 3) {
               var rawHtml = (document.documentElement ? document.documentElement.innerHTML : '')
                 .replace(/\\u002F/gi, '/')
                 .replace(/\\\//g, '/');

@@ -68,9 +68,26 @@ object ChatGptShareParser {
         }
     }
 
+    private val bareShareHostRegex = Regex(
+        """^(?:www\.)?(?:chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com|g\.co/gemini|perplexity\.ai|grok\.com|x\.com/i/grok|chat\.deepseek\.com|poe\.com|copilot\.microsoft\.com|chat\.mistral\.ai|meta\.ai)/""",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun extractValidShareUrl(rawInput: String): String? {
-        val match = shareUrlRegex.find(rawInput.trim()) ?: return null
-        return match.value.trimEnd('.', ',', ')', ']', '"', '\'')
+        val trimmed = rawInput.trim()
+        val match = shareUrlRegex.find(trimmed)
+        if (match != null) {
+            return match.value.trimEnd('.', ',', ')', ']', '"', '\'')
+        }
+        val firstToken = trimmed.split(Regex("""\s+""")).firstOrNull().orEmpty()
+        if (bareShareHostRegex.containsMatchIn(firstToken)) {
+            val normalized = "https://$firstToken"
+            val normMatch = shareUrlRegex.find(normalized)
+            if (normMatch != null) {
+                return normMatch.value.trimEnd('.', ',', ')', ']', '"', '\'')
+            }
+        }
+        return null
     }
 
     fun isBotChallenge(html: String): Boolean {

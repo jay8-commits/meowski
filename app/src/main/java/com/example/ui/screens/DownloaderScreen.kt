@@ -96,7 +96,6 @@ import com.example.data.local.DownloadedMediaEntity
 import com.example.domain.model.MediaDownloadState
 import com.example.domain.model.MediaFormatType
 import com.example.domain.model.MediaQualityOption
-import com.example.ui.components.MediaWebExtractorDialog
 import com.example.ui.viewmodel.DownloaderViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -199,17 +198,6 @@ fun DownloaderScreen(
         if (err != null) {
             snackbarHostState.showSnackbar(err.message)
         }
-    }
-
-    val webState = state as? MediaDownloadState.NeedsWebExtraction
-    if (webState != null) {
-        MediaWebExtractorDialog(
-            url = webState.url,
-            platform = webState.platform,
-            onExtracted = { json, resolved -> viewModel.onBridgeMediaExtracted(json, resolved) },
-            onError = { msg -> viewModel.onBridgeMediaError(msg) },
-            onDismiss = { viewModel.cancelWebExtractor() },
-        )
     }
 
     Box(

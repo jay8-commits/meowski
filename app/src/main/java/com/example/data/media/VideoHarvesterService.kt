@@ -56,20 +56,25 @@ class VideoHarvesterService(
     }
 
     private fun scrapeYouTube(url: String, desiredCount: Int): HarvesterScrapeOutcome {
-        val playlistId = Regex("""[?&]list=([A-Za-z0-9_-]+)""").find(url)?.groupValues?.getOrNull(1)
-        val singleVideoId = MediaPlatformParser.extractYouTubeVideoId(url)
-        val isChannelOrFeed = url.contains("/@", true) ||
-            url.contains("/channel/", true) ||
-            url.contains("/c/", true) ||
-            url.contains("/user/", true) ||
-            url.endsWith("/videos", true) ||
-            url.endsWith("/streams", true)
+        val normalizedUrl = url
+            .replace("https://m.youtube.com", "https://www.youtube.com", ignoreCase = true)
+            .replace("http://m.youtube.com", "https://www.youtube.com", ignoreCase = true)
+        val cleanPath = normalizedUrl.substringBefore("?").trimEnd('/')
+        val playlistId = Regex("""[?&]list=([A-Za-z0-9_-]+)""").find(normalizedUrl)?.groupValues?.getOrNull(1)
+        val singleVideoId = MediaPlatformParser.extractYouTubeVideoId(normalizedUrl)
+        val isChannelOrFeed = normalizedUrl.contains("/@", true) ||
+            normalizedUrl.contains("/channel/", true) ||
+            normalizedUrl.contains("/c/", true) ||
+            normalizedUrl.contains("/user/", true) ||
+            cleanPath.endsWith("/videos", true) ||
+            cleanPath.endsWith("/shorts", true) ||
+            cleanPath.endsWith("/streams", true)
 
         // Do NOT scrape unrelated "Up Next" sidebar videos when user pasted a single YouTube video link
         if (playlistId == null && singleVideoId != null && !isChannelOrFeed) {
             return HarvesterScrapeOutcome.Success(
                 sourceTitle = "YouTube Video",
-                sourceUrl = url,
+                sourceUrl = normalizedUrl,
                 items = listOf(
                     HarvestedVideoItem(
                         id = "yt_$singleVideoId",
@@ -101,20 +106,20 @@ class VideoHarvesterService(
                 mediaService.desktopUa,
             )
             if (feedXml.isNotBlank()) {
-                val (t, items) = VideoHarvesterParser.parseYouTubeAtomFeed(feedXml, url)
+                val (t, items) = VideoHarvesterParser.parseYouTubeAtomFeed(feedXml, normalizedUrl)
                 mergeItems(t, items)
             }
-            val (_, plHtml) = mediaService.fetchText(
+            val (_, plHtml) = mediaService.fetchTextWithBrowserNavHeaders(
                 "https://www.youtube.com/playlist?list=$playlistId",
                 mediaService.desktopUa,
             )
             if (plHtml.isNotBlank()) {
-                val (t, items) = VideoHarvesterParser.parseYouTubeInitialData(plHtml, url)
+                val (t, items) = VideoHarvesterParser.parseYouTubeInitialData(plHtml, normalizedUrl)
                 mergeItems(t, items)
             }
         } else {
-            val channelUrl = normalizeYouTubeChannelVideosUrl(url)
-            val (_, chHtml) = mediaService.fetchText(channelUrl, mediaService.desktopUa)
+            val channelUrl = normalizeYouTubeChannelVideosUrl(normalizedUrl)
+            val (_, chHtml) = mediaService.fetchTextWithBrowserNavHeaders(channelUrl, mediaService.desktopUa)
             if (chHtml.isNotBlank()) {
                 val (t, items) = VideoHarvesterParser.parseYouTubeInitialData(chHtml, channelUrl)
                 mergeItems(t, items)
@@ -130,23 +135,31 @@ class VideoHarvesterService(
                     }
                 }
             }
+            if (collected.isEmpty() && !channelUrl.endsWith("/shorts", true)) {
+                val shortsUrl = channelUrl.replace(Regex("""/(?:videos|streams)$""", RegexOption.IGNORE_CASE), "") + "/shorts"
+                val (_, shortsHtml) = mediaService.fetchTextWithBrowserNavHeaders(shortsUrl, mediaService.desktopUa)
+                if (shortsHtml.isNotBlank()) {
+                    val (st, sItems) = VideoHarvesterParser.parseYouTubeInitialData(shortsHtml, shortsUrl)
+                    mergeItems(st, sItems)
+                }
+            }
         }
 
         if (collected.isNotEmpty()) {
             return HarvesterScrapeOutcome.Success(
                 sourceTitle = pageTitle,
-                sourceUrl = url,
+                sourceUrl = normalizedUrl,
                 items = collected,
             )
         }
-        return HarvesterScrapeOutcome.NeedsWebScrape(url)
+        return HarvesterScrapeOutcome.NeedsWebScrape(normalizeYouTubeChannelVideosUrl(normalizedUrl))
     }
 
     private fun normalizeYouTubeChannelVideosUrl(url: String): String {
         val clean = url.substringBefore("?").trimEnd('/')
         val lower = clean.lowercase(Locale.US)
         if (lower.endsWith("/videos") || lower.endsWith("/shorts") || lower.endsWith("/streams")) {
-            return url
+            return clean
         }
         if (lower.contains("/@") || lower.contains("/channel/") || lower.contains("/c/") || lower.contains("/user/")) {
             return "$clean/videos"
@@ -171,7 +184,10 @@ class VideoHarvesterService(
             )
         }
 
-        val cleanBase = resolvedUrl.substringBefore("?").trimEnd('/')
+        var cleanBase = resolvedUrl.substringBefore("?").trimEnd('/')
+        if (Regex("""reddit\.com/(?:user|u)/[^/]+$""", RegexOption.IGNORE_CASE).containsMatchIn(cleanBase)) {
+            cleanBase = "$cleanBase/submitted"
+        }
         val candidates = buildList {
             add("$cleanBase/.json?limit=50&raw_json=1")
             if (cleanBase.contains("www.reddit.com", true)) {
@@ -190,7 +206,16 @@ class VideoHarvesterService(
                 }
             }
         }
-        return HarvesterScrapeOutcome.NeedsWebScrape(url)
+
+        // Fallback: Shreddit HTML SSR
+        val (finalUrl, html) = mediaService.fetchTextWithBrowserNavHeaders(resolvedUrl, mediaService.desktopUa)
+        if (html.isNotBlank()) {
+            val (title, items) = VideoHarvesterParser.parseRedditHtmlFeed(html, finalUrl)
+            if (items.isNotEmpty()) {
+                return HarvesterScrapeOutcome.Success(title, finalUrl, items)
+            }
+        }
+        return HarvesterScrapeOutcome.NeedsWebScrape(resolvedUrl)
     }
 
     private fun scrapeTikTokProfile(url: String, desiredCount: Int): HarvesterScrapeOutcome {
@@ -199,14 +224,14 @@ class VideoHarvesterService(
         } else {
             url
         }
-        if (canonicalUrl.contains("/video/", ignoreCase = true)) {
+        if (canonicalUrl.contains("/video/", ignoreCase = true) || canonicalUrl.contains("/photo/", ignoreCase = true)) {
             return HarvesterScrapeOutcome.Success(
-                sourceTitle = "TikTok Video",
+                sourceTitle = "TikTok Post",
                 sourceUrl = canonicalUrl,
                 items = listOf(
                     HarvestedVideoItem(
                         id = "tt_single_${canonicalUrl.hashCode()}",
-                        title = "TikTok Video",
+                        title = "TikTok Media",
                         sourceUrl = canonicalUrl,
                         platform = MediaPlatform.TIKTOK,
                     )
@@ -240,12 +265,21 @@ class VideoHarvesterService(
                 }
             }
         }
+
+        // SSR rehydration fallback when TikWM is unavailable
+        val (finalUrl, html) = mediaService.fetchTextWithBrowserNavHeaders(canonicalUrl, mediaService.desktopUa)
+        if (html.isNotBlank()) {
+            val (title, items) = VideoHarvesterParser.parseTikTokFeedHtml(html, finalUrl)
+            if (items.isNotEmpty()) {
+                return HarvesterScrapeOutcome.Success(title, finalUrl, items)
+            }
+        }
         return HarvesterScrapeOutcome.NeedsWebScrape(canonicalUrl)
     }
 
     private fun scrapeFacebook(url: String, desiredCount: Int): HarvesterScrapeOutcome {
         val expanded = if (url.contains("fb.watch", true) || url.contains("/share/", true)) {
-            mediaService.resolveRedirectUrl(url, mediaService.desktopUa)
+            mediaService.resolveRedirectWithHtmlCanonical(url, mediaService.desktopUa)
         } else {
             url
         }
@@ -313,6 +347,34 @@ class VideoHarvesterService(
                 ),
             )
         }
+
+        // Try Instagram public web_profile_info API for profile / reels pages
+        val cleanPath = url.substringBefore("?").trimEnd('/')
+        val profileMatch = Regex("""instagram\.com/([A-Za-z0-9._]+)(?:/(?:reels|tagged)?)?$""", RegexOption.IGNORE_CASE)
+            .find(cleanPath)
+        val username = profileMatch?.groupValues?.getOrNull(1)?.takeIf {
+            !it.equals("explore", true) && !it.equals("accounts", true) && !it.equals("reels", true)
+        }
+        if (username != null) {
+            val apiUrl = "https://www.instagram.com/api/v1/users/web_profile_info/?username=$username"
+            val req = mediaService.buildSessionRequest(apiUrl, mediaService.desktopUa, "application/json")
+                .header("X-IG-App-ID", "936619743392459")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Referer", "https://www.instagram.com/")
+                .build()
+            val apiJson = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                }
+            }.getOrDefault("")
+            if (apiJson.isNotBlank()) {
+                val (title, items) = VideoHarvesterParser.parseInstagramProfileJson(apiJson, url)
+                if (items.isNotEmpty()) {
+                    return HarvesterScrapeOutcome.Success(title, url, items)
+                }
+            }
+        }
+
         val (finalUrl, html) = mediaService.fetchTextWithBrowserNavHeaders(url, mediaService.desktopUa)
         if (html.isNotBlank()) {
             val (title, items) = VideoHarvesterParser.parseGenericHtmlVideos(html, finalUrl)
@@ -341,12 +403,32 @@ class VideoHarvesterService(
                 ),
             )
         }
+
+        // X / Twitter user profile syndication feed (works without login!)
+        val cleanPath = resolved.substringBefore("?").trimEnd('/')
+        val profileMatch = Regex(
+            """(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})(?:/(?:media|with_replies|likes|highlights))?$""",
+            RegexOption.IGNORE_CASE,
+        ).find(cleanPath)
+        val screenName = profileMatch?.groupValues?.getOrNull(1)?.takeIf {
+            !it.equals("explore", true) && !it.equals("home", true) && !it.equals("search", true) && !it.equals("i", true)
+        }
+        if (screenName != null) {
+            val syndUrl = "https://syndication.twitter.com/srv/timeline-profile/screen-name/$screenName"
+            val (_, syndHtml) = mediaService.fetchTextWithBrowserNavHeaders(syndUrl, mediaService.desktopUa)
+            if (syndHtml.isNotBlank()) {
+                val (title, items) = VideoHarvesterParser.parseTwitterSyndicationHtml(syndHtml, resolved)
+                if (items.isNotEmpty()) {
+                    return HarvesterScrapeOutcome.Success(title, resolved, items)
+                }
+            }
+        }
         return HarvesterScrapeOutcome.NeedsWebScrape(resolved)
     }
 
     private fun scrapePinterest(url: String, desiredCount: Int): HarvesterScrapeOutcome {
         val expanded = if (url.contains("pin.it", true)) mediaService.resolveRedirectUrl(url, mediaService.desktopUa) else url
-        if (Regex("""/pin/[A-Za-z0-9_-]+""").containsMatchIn(expanded)) {
+        if (Regex("""/pin/\d{6,}""").containsMatchIn(expanded)) {
             return HarvesterScrapeOutcome.Success(
                 sourceTitle = "Pinterest Pin",
                 sourceUrl = expanded,
@@ -362,8 +444,8 @@ class VideoHarvesterService(
         }
         val (finalUrl, html) = mediaService.fetchTextWithBrowserNavHeaders(expanded, mediaService.desktopUa)
         if (html.isNotBlank()) {
-            val (title, items) = VideoHarvesterParser.parseGenericHtmlVideos(html, finalUrl)
-            if (items.size >= minOf(desiredCount, 2)) {
+            val (title, items) = VideoHarvesterParser.parsePinterestFeedHtml(html, finalUrl)
+            if (items.size >= minOf(desiredCount, 2) || items.isNotEmpty()) {
                 return HarvesterScrapeOutcome.Success(title, finalUrl, items)
             }
         }
@@ -391,74 +473,76 @@ class VideoHarvesterService(
     ): MediaSaveResult {
         onResolving()
 
-        // If the scraper already captured a direct clean MP4 URL (e.g. TikTok user feed HD/SD or direct .mp4)
-        // and user wants MP4, use it directly or fall back to full resolution if Audio Only is requested.
-        val resolvedPair: Pair<ResolvedMediaInfo, MediaQualityOption> =
-            if (!item.directMediaUrl.isNullOrBlank() && preset != HarvestQualityPreset.AUDIO_ONLY) {
-                val direct = item.directMediaUrl
-                val referer = when (item.platform) {
-                    MediaPlatform.TIKTOK -> if (direct.contains("tikwm.com", true)) "https://www.tikwm.com/" else "https://www.tiktok.com/"
-                    else -> null
+        suspend fun resolveFreshViaSource(): Pair<ResolvedMediaInfo, MediaQualityOption> {
+            return when (val outcome = mediaService.resolveMedia(item.sourceUrl)) {
+                is MediaResolveOutcome.Success -> {
+                    val picked = pickOptionForPreset(outcome.info, preset)
+                        ?: throw IllegalStateException("No matching download format found.")
+                    outcome.info to picked
                 }
-                val opt = MediaQualityOption(
-                    id = "harvest_direct_${item.id}",
-                    label = if (preset == HarvestQualityPreset.BEST_MP4) "MP4 HD (No Watermark)" else "MP4 Video",
-                    resolutionLabel = "MP4",
-                    formatType = MediaFormatType.MP4_VIDEO,
-                    extension = "mp4",
-                    mimeType = "video/mp4",
-                    downloadUrl = direct,
-                    noWatermark = true,
-                    customReferer = referer,
-                )
-                val info = ResolvedMediaInfo(
-                    title = item.title,
-                    author = item.author,
-                    platform = item.platform,
-                    sourceUrl = item.sourceUrl,
-                    thumbnailUrl = item.thumbnailUrl,
-                    options = listOf(opt),
-                )
-                info to opt
-            } else {
-                when (val outcome = mediaService.resolveMedia(item.sourceUrl)) {
-                    is MediaResolveOutcome.Success -> {
-                        val picked = pickOptionForPreset(outcome.info, preset)
-                            ?: throw IllegalStateException("No matching download format found.")
-                        outcome.info to picked
+                is MediaResolveOutcome.NeedsWebExtraction -> {
+                    val webResolved = onNeedsWebExtraction?.invoke(outcome.url, outcome.platform)
+                    val webPicked = webResolved?.let { pickOptionForPreset(it, preset) }
+                    if (webResolved != null && webPicked != null) {
+                        webResolved to webPicked
+                    } else {
+                        throw IllegalStateException("Could not resolve playable stream from ${item.platform.displayName}.")
                     }
-                    is MediaResolveOutcome.NeedsWebExtraction -> {
-                        val webResolved = onNeedsWebExtraction?.invoke(outcome.url, outcome.platform)
-                        val webPicked = webResolved?.let { pickOptionForPreset(it, preset) }
-                        if (webResolved != null && webPicked != null) {
-                            webResolved to webPicked
-                        } else if (!item.directMediaUrl.isNullOrBlank()) {
-                            val opt = MediaQualityOption(
-                                id = "harvest_fallback_${item.id}",
-                                label = "MP4 Video",
-                                resolutionLabel = "MP4",
-                                formatType = MediaFormatType.MP4_VIDEO,
-                                extension = "mp4",
-                                mimeType = "video/mp4",
-                                downloadUrl = item.directMediaUrl,
-                                noWatermark = true,
-                            )
-                            ResolvedMediaInfo(
-                                title = item.title,
-                                platform = item.platform,
-                                sourceUrl = item.sourceUrl,
-                                options = listOf(opt),
-                            ) to opt
-                        } else {
-                            throw IllegalStateException("Could not resolve playable stream from ${item.platform.displayName}.")
-                        }
-                    }
-                    is MediaResolveOutcome.Error -> {
-                        throw IllegalStateException(outcome.message)
-                    }
+                }
+                is MediaResolveOutcome.Error -> {
+                    throw IllegalStateException(outcome.message)
                 }
             }
+        }
 
+        // Try directMediaUrl fast-path when available and not AUDIO_ONLY, falling back to full sourceUrl resolution on failure
+        if (!item.directMediaUrl.isNullOrBlank() && preset != HarvestQualityPreset.AUDIO_ONLY) {
+            val direct = item.directMediaUrl
+            val referer = when (item.platform) {
+                MediaPlatform.TIKTOK -> if (direct.contains("tikwm.com", true)) "https://www.tikwm.com/" else "https://www.tiktok.com/"
+                MediaPlatform.INSTAGRAM -> "https://www.instagram.com/"
+                MediaPlatform.TWITTER_X -> "https://x.com/"
+                MediaPlatform.PINTEREST -> "https://www.pinterest.com/"
+                else -> null
+            }
+            val opt = MediaQualityOption(
+                id = "harvest_direct_${item.id}",
+                label = if (preset == HarvestQualityPreset.BEST_MP4) "MP4 HD (No Watermark)" else "MP4 Video",
+                resolutionLabel = "MP4",
+                formatType = MediaFormatType.MP4_VIDEO,
+                extension = "mp4",
+                mimeType = "video/mp4",
+                downloadUrl = direct,
+                noWatermark = true,
+                customReferer = referer,
+            )
+            val info = ResolvedMediaInfo(
+                title = item.title,
+                author = item.author,
+                platform = item.platform,
+                sourceUrl = item.sourceUrl,
+                thumbnailUrl = item.thumbnailUrl,
+                options = listOf(opt),
+            )
+            val directAttempt = runCatching {
+                mediaService.downloadAndSaveMedia(
+                    info = info,
+                    option = opt,
+                    onDownloading = onDownloading,
+                    onMuxing = onMuxing,
+                    onSaving = {},
+                )
+            }
+            if (directAttempt.isSuccess) {
+                return directAttempt.getOrThrow()
+            }
+            // If directMediaUrl equaled sourceUrl (generic direct MP4), propagate the error directly
+            if (direct == item.sourceUrl) {
+                throw directAttempt.exceptionOrNull()!!
+            }
+        }
+
+        val resolvedPair = resolveFreshViaSource()
         return mediaService.downloadAndSaveMedia(
             info = resolvedPair.first,
             option = resolvedPair.second,

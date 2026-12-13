@@ -158,6 +158,7 @@ class ConvertViewModel(
                     _conversionState.value = ConversionState.NeedsInteractiveVerification(outcome.url)
                 }
                 is FetchOutcome.Error -> {
+                    lastAutoStartedUrl = null
                     _conversionState.value = ConversionState.Error(
                         message = outcome.message,
                         canRetryWithBrowser = true,
@@ -180,6 +181,7 @@ class ConvertViewModel(
             _conversionState.value = ConversionState.ExtractingMessages
             val transcript = ChatGptShareParser.parseBridgeJson(jsonPayload, currentUrl)
             if (transcript == null || transcript.turns.isEmpty()) {
+                lastAutoStartedUrl = null
                 _conversionState.value = ConversionState.Error(
                     message = "Could not extract messages from this shared link. Please verify the link is public and try again.",
                     canRetryWithBrowser = true,
@@ -191,10 +193,12 @@ class ConvertViewModel(
     }
 
     fun cancelInteractiveVerification() {
+        lastAutoStartedUrl = null
         _conversionState.value = ConversionState.Idle
     }
 
     fun onBrowserVerificationFailed(message: String) {
+        lastAutoStartedUrl = null
         _conversionState.value = ConversionState.Error(
             message = message,
             canRetryWithBrowser = true,
@@ -283,6 +287,7 @@ class ConvertViewModel(
                 needsManualDownloadsPrompt = downloadResult is DownloadExportResult.RequiresSafSave,
             )
         } catch (e: Exception) {
+            lastAutoStartedUrl = null
             _conversionState.value = ConversionState.Error(
                 message = e.message ?: "Failed to generate PDF from conversation.",
                 canRetryWithBrowser = false,

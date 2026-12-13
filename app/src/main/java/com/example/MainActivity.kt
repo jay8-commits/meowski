@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -55,6 +57,12 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.media.MediaPlatformParser
 import com.example.data.parser.ChatGptShareParser
+import com.example.domain.model.ConversionState
+import com.example.domain.model.HarvesterState
+import com.example.domain.model.MediaDownloadState
+import com.example.ui.components.HarvesterWebScraperDialog
+import com.example.ui.components.MediaWebExtractorDialog
+import com.example.ui.components.WebVerificationSheet
 import com.example.ui.screens.ConvertScreen
 import com.example.ui.screens.DownloaderScreen
 import com.example.ui.screens.HarvesterScreen
@@ -143,11 +151,20 @@ class MainActivity : ComponentActivity() {
 
     private fun looksLikeBulkFeedUrl(text: String): Boolean {
         val low = text.lowercase()
-        val isRedditSub = low.contains("reddit.com/r/") && !low.contains("/comments/")
+        val isRedditSub = (low.contains("reddit.com/r/") || low.contains("reddit.com/user/") || low.contains("reddit.com/u/")) &&
+            !low.contains("/comments/")
         val isYtFeed = (low.contains("youtube.com/@") || low.contains("youtube.com/channel/") ||
-            low.contains("youtube.com/playlist")) && !low.contains("/watch?v=")
-        val isTikTokProfile = low.contains("tiktok.com/@") && !low.contains("/video/")
-        return isRedditSub || isYtFeed || isTikTokProfile
+            low.contains("youtube.com/playlist") || low.contains("youtube.com/c/")) &&
+            !low.contains("/watch?v=") && !low.contains("/shorts/")
+        val isTikTokProfile = low.contains("tiktok.com/@") && !low.contains("/video/") && !low.contains("/photo/")
+        val isFbFeed = low.contains("facebook.com/") && (low.endsWith("/reels") || low.endsWith("/reels/") ||
+            low.endsWith("/videos") || low.endsWith("/videos/") || (low.endsWith("/watch") && !low.contains("v=")))
+        val isIgProfile = low.contains("instagram.com/") && !low.contains("/reel/") &&
+            !low.contains("/reels/") && !low.contains("/p/") && !low.contains("/tv/")
+        val isXProfile = (low.contains("x.com/") || low.contains("twitter.com/")) &&
+            !low.contains("/status/") && !low.contains("/i/grok/")
+        val isPinBoard = low.contains("pinterest.") && !low.contains("/pin/")
+        return isRedditSub || isYtFeed || isTikTokProfile || isFbFeed || isIgProfile || isXProfile || isPinBoard
     }
 }
 
@@ -219,6 +236,65 @@ fun GizmoDownloaderApp(
     EditorialBackdrop {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
+
+            // Hoisted background WebView extractors survive tab switches without cancelling active scrapes/downloads
+            val convertState by convertViewModel.conversionState.collectAsStateWithLifecycle()
+            val verifyState = convertState as? ConversionState.NeedsInteractiveVerification
+            if (verifyState != null) {
+                key(verifyState.url) {
+                    WebVerificationSheet(
+                        url = verifyState.url,
+                        onExtractedJson = { json, resolvedUrl ->
+                            convertViewModel.onBrowserBridgeExtracted(json, resolvedUrl)
+                        },
+                        onError = { msg -> convertViewModel.onBrowserVerificationFailed(msg) },
+                        onDismiss = { convertViewModel.cancelInteractiveVerification() },
+                    )
+                }
+            }
+
+            val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
+            val mediaWebState = downloaderState as? MediaDownloadState.NeedsWebExtraction
+            if (mediaWebState != null) {
+                key(mediaWebState.url) {
+                    MediaWebExtractorDialog(
+                        url = mediaWebState.url,
+                        platform = mediaWebState.platform,
+                        onExtracted = { json, resolved -> downloaderViewModel.onBridgeMediaExtracted(json, resolved) },
+                        onError = { msg -> downloaderViewModel.onBridgeMediaError(msg) },
+                        onDismiss = { downloaderViewModel.cancelWebExtractor() },
+                    )
+                }
+            }
+
+            val harvesterState by harvesterViewModel.state.collectAsStateWithLifecycle()
+            val scrapeWebState = harvesterState as? HarvesterState.NeedsWebScrape
+            if (scrapeWebState != null) {
+                key(scrapeWebState.url) {
+                    HarvesterWebScraperDialog(
+                        url = scrapeWebState.url,
+                        targetCount = scrapeWebState.targetCount,
+                        onHarvested = { json, resolved -> harvesterViewModel.onWebScrapeFinished(json, resolved) },
+                        onProgressUpdate = { count -> harvesterViewModel.onWebScrapeProgress(count) },
+                        onError = { msg -> harvesterViewModel.onWebScrapeError(msg) },
+                        onDismiss = { harvesterViewModel.cancelWebScrape() },
+                    )
+                }
+            }
+
+            val pendingBatchExtract by harvesterViewModel.pendingWebExtract.collectAsStateWithLifecycle()
+            val batchExtractPair = pendingBatchExtract
+            if (batchExtractPair != null) {
+                key(batchExtractPair.first) {
+                    MediaWebExtractorDialog(
+                        url = batchExtractPair.first,
+                        platform = batchExtractPair.second,
+                        onExtracted = { json, resolved -> harvesterViewModel.onItemWebExtracted(json, resolved) },
+                        onError = { harvesterViewModel.onItemWebExtractionError() },
+                        onDismiss = { harvesterViewModel.onItemWebExtractionError() },
+                    )
+                }
+            }
 
             Scaffold(
                 containerColor = androidx.compose.ui.graphics.Color.Transparent,

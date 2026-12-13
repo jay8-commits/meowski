@@ -30,9 +30,19 @@ object VideoHarvesterParser {
         data object Null : JsonVal
     }
 
+    private val bareUrlRegex = Regex(
+        """(?:^|[\s"'<])((?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s"'<>]*)?)""",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun extractUrl(rawInput: String): String? {
-        val match = anyHttpUrlRegex.find(rawInput.trim()) ?: return null
-        return match.value.trimEnd('.', ',', ')', ']', '"', '\'', '>')
+        val trimmed = rawInput.trim()
+        val match = anyHttpUrlRegex.find(trimmed)
+        if (match != null) {
+            return match.value.trimEnd('.', ',', ')', ']', '"', '\'', '>')
+        }
+        val bare = bareUrlRegex.find(trimmed)?.groupValues?.getOrNull(1) ?: return null
+        return "https://$bare".trimEnd('.', ',', ')', ']', '"', '\'', '>')
     }
 
     fun parseYouTubeAtomFeed(xml: String, sourceUrl: String): Pair<String, List<HarvestedVideoItem>> {
@@ -97,9 +107,9 @@ object VideoHarvesterParser {
             }
         }
 
-        // Regex fallback on HTML for videoId pairs
+        // Regex fallback on HTML for /watch?v= or /shorts/ videoId pairs
         if (items.isEmpty()) {
-            val idPattern = Regex("""/watch\?v=([A-Za-z0-9_-]{11})""")
+            val idPattern = Regex("""(?:/watch\?v=|/shorts/)([A-Za-z0-9_-]{11})""")
             for (m in idPattern.findAll(html)) {
                 val vid = m.groupValues[1]
                 if (seenIds.add(vid)) {
@@ -199,7 +209,11 @@ object VideoHarvesterParser {
             val destUrl = post.str("url_overridden_by_dest").orEmpty().ifBlank { post.str("url").orEmpty() }
             val thumb = post.str("thumbnail").orEmpty().takeIf { it.startsWith("http") }.orEmpty()
 
+            val crosspost = (post.arr("crosspost_parent_list")?.list?.firstOrNull() as? JsonVal.Obj)
             val redditVideo = post.obj("secure_media")?.obj("reddit_video")
+                ?: crosspost?.obj("secure_media")?.obj("reddit_video")
+                ?: post.obj("preview")?.obj("reddit_video_preview")
+                ?: crosspost?.obj("preview")?.obj("reddit_video_preview")
             val isExternalVideo = MediaPlatformParser.extractMediaUrl(destUrl) != null &&
                 !destUrl.contains("reddit.com/gallery", true) &&
                 !destUrl.endsWith(".jpg", true) && !destUrl.endsWith(".png", true)
@@ -225,6 +239,220 @@ object VideoHarvesterParser {
             }
         }
         return feedTitle to items
+    }
+
+    fun parseRedditHtmlFeed(html: String, baseUrl: String): Pair<String, List<HarvestedVideoItem>> {
+        val rawTitle = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities)?.trim()
+            ?.ifBlank { null } ?: "Reddit Videos"
+        val items = mutableListOf<HarvestedVideoItem>()
+        val seen = mutableSetOf<String>()
+        val postRegex = Regex(
+            """<shreddit-post[^>]*\bpermalink=["']([^"']+/comments/[^"']+)["'][^>]*>""",
+            RegexOption.IGNORE_CASE,
+        )
+        for (m in postRegex.findAll(html)) {
+            val tag = m.value
+            val isVideoPost = Regex("""post-type=["'](?:video|gif|hosted:video)["']""", RegexOption.IGNORE_CASE).containsMatchIn(tag) ||
+                tag.contains("v.redd.it", ignoreCase = true) ||
+                tag.contains("shreddit-player", ignoreCase = true)
+            if (!isVideoPost) continue
+            val permalink = resolveRelativeUrl(m.groupValues[1], baseUrl) ?: continue
+            if (!seen.add(permalink)) continue
+            val postTitle = Regex("""post-title=["']([^"']+)["']""").find(tag)?.groupValues?.getOrNull(1)
+                ?.let(::decodeHtmlEntities)?.trim().orEmpty().ifBlank { "Reddit Video ${items.size + 1}" }
+            items.add(
+                HarvestedVideoItem(
+                    id = "rd_html_${items.size}_${permalink.hashCode()}",
+                    title = postTitle.take(120),
+                    sourceUrl = permalink,
+                    platform = MediaPlatform.REDDIT,
+                )
+            )
+        }
+        return rawTitle to items
+    }
+
+    fun parseTikTokFeedHtml(html: String, baseUrl: String): Pair<String, List<HarvestedVideoItem>> {
+        val rehydRe = Regex(
+            """<script[^>]*id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val rawJson = rehydRe.find(html)?.groupValues?.getOrNull(1)?.trim()
+        val items = mutableListOf<HarvestedVideoItem>()
+        val seen = mutableSetOf<String>()
+        var pageTitle = "TikTok Profile"
+
+        if (!rawJson.isNullOrBlank()) {
+            val root = parseJsonObject(rawJson)
+            val userDetail = root?.obj("__DEFAULT_SCOPE__")?.obj("webapp.user-detail")
+            val userObj = userDetail?.obj("userInfo")?.obj("user")
+            val uniqueId = userObj?.str("uniqueId").orEmpty()
+            val nickname = userObj?.str("nickname").orEmpty()
+            if (nickname.isNotBlank()) pageTitle = nickname
+            val itemList = userDetail?.arr("itemList")?.list.orEmpty()
+            for (v in itemList) {
+                val obj = v as? JsonVal.Obj ?: continue
+                val vid = obj.str("id").orEmpty()
+                if (vid.isBlank()) continue
+                val authorUniq = obj.obj("author")?.str("uniqueId").orEmpty().ifBlank { uniqueId }
+                if (authorUniq.isBlank()) continue
+                val postUrl = "https://www.tiktok.com/@$authorUniq/video/$vid"
+                if (!seen.add(postUrl)) continue
+                val title = obj.str("desc").orEmpty().trim().ifBlank { "TikTok Video ($vid)" }
+                val thumb = obj.obj("video")?.str("cover").orEmpty()
+                val duration = obj.obj("video")?.num("duration")?.toInt() ?: 0
+                val durLabel = if (duration > 0) String.format(Locale.US, "%d:%02d", duration / 60, duration % 60) else ""
+                items.add(
+                    HarvestedVideoItem(
+                        id = "tt_html_$vid",
+                        title = title.take(120),
+                        sourceUrl = postUrl,
+                        thumbnailUrl = thumb,
+                        platform = MediaPlatform.TIKTOK,
+                        durationLabel = durLabel,
+                        author = nickname,
+                    )
+                )
+            }
+        }
+        return pageTitle to items
+    }
+
+    fun parseInstagramProfileJson(json: String, sourceUrl: String): Pair<String, List<HarvestedVideoItem>> {
+        val root = parseJsonObject(json) ?: return "Instagram Profile" to emptyList()
+        val user = root.obj("data")?.obj("user") ?: return "Instagram Profile" to emptyList()
+        val fullName = user.str("full_name").orEmpty().trim().ifBlank { user.str("username").orEmpty() }.ifBlank { "Instagram Profile" }
+        val username = user.str("username").orEmpty()
+        val edges = user.obj("edge_owner_to_timeline_media")?.arr("edges")?.list.orEmpty()
+        val items = mutableListOf<HarvestedVideoItem>()
+        val seen = mutableSetOf<String>()
+
+        for (edgeVal in edges) {
+            val node = (edgeVal as? JsonVal.Obj)?.obj("node") ?: continue
+            val shortcode = node.str("shortcode").orEmpty()
+            if (shortcode.isBlank()) continue
+            val isVideo = node.bool("is_video") == true || !node.str("video_url").isNullOrBlank()
+            if (!isVideo) continue
+            val postUrl = "https://www.instagram.com/reel/$shortcode/"
+            if (!seen.add(postUrl)) continue
+            val caption = (node.obj("edge_media_to_caption")?.arr("edges")?.list?.firstOrNull() as? JsonVal.Obj)
+                ?.obj("node")?.str("text").orEmpty().trim().ifBlank { "Instagram Reel ($shortcode)" }
+            val direct = MediaPlatformParser.cleanEscapedUrl(node.str("video_url"))
+            val thumb = MediaPlatformParser.cleanEscapedUrl(node.str("thumbnail_src") ?: node.str("display_url")).orEmpty()
+            val secs = node.num("video_duration")?.toInt() ?: 0
+            val durLabel = if (secs > 0) String.format(Locale.US, "%d:%02d", secs / 60, secs % 60) else ""
+            items.add(
+                HarvestedVideoItem(
+                    id = "ig_$shortcode",
+                    title = caption.take(120),
+                    sourceUrl = postUrl,
+                    directMediaUrl = direct,
+                    thumbnailUrl = thumb,
+                    platform = MediaPlatform.INSTAGRAM,
+                    durationLabel = durLabel,
+                    author = username,
+                )
+            )
+        }
+        return fullName to items
+    }
+
+    fun parseTwitterSyndicationHtml(html: String, sourceUrl: String): Pair<String, List<HarvestedVideoItem>> {
+        val nextRegex = Regex(
+            """<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val rawJson = nextRegex.find(html)?.groupValues?.getOrNull(1)?.trim() ?: return "X Videos" to emptyList()
+        val root = parseJsonObject(rawJson) ?: return "X Videos" to emptyList()
+        val timeline = root.obj("props")?.obj("pageProps")?.obj("timeline") ?: return "X Videos" to emptyList()
+        val entries = timeline.arr("entries")?.list.orEmpty()
+        val items = mutableListOf<HarvestedVideoItem>()
+        val seen = mutableSetOf<String>()
+        var feedTitle = "X Videos"
+
+        for (entryVal in entries) {
+            val tweet = (entryVal as? JsonVal.Obj)?.obj("content")?.obj("tweet") ?: continue
+            val tweetId = tweet.str("id_str").orEmpty()
+            val userObj = tweet.obj("user")
+            val screenName = userObj?.str("screen_name").orEmpty()
+            val userName = userObj?.str("name").orEmpty().trim()
+            if (userName.isNotBlank() && feedTitle == "X Videos") feedTitle = "$userName (@$screenName)"
+            val mediaList = tweet.arr("mediaDetails")?.list.orEmpty().mapNotNull { it as? JsonVal.Obj }
+            val videoMedia = mediaList.firstOrNull { m ->
+                val type = m.str("type").orEmpty()
+                type == "video" || type == "animated_gif"
+            } ?: continue
+
+            val variants = videoMedia.obj("video_info")?.arr("variants")?.list.orEmpty()
+                .mapNotNull { it as? JsonVal.Obj }
+                .filter { it.str("content_type").orEmpty().contains("mp4", true) }
+                .sortedByDescending { it.num("bitrate") ?: 0.0 }
+            val bestMp4 = MediaPlatformParser.cleanEscapedUrl(variants.firstOrNull()?.str("url"))
+            val postUrl = if (screenName.isNotBlank() && tweetId.isNotBlank()) {
+                "https://x.com/$screenName/status/$tweetId"
+            } else {
+                bestMp4 ?: continue
+            }
+            if (!seen.add(postUrl)) continue
+            val text = tweet.str("full_text").orEmpty().ifBlank { tweet.str("text").orEmpty() }.trim()
+                .ifBlank { "X Video ($tweetId)" }
+            val thumb = MediaPlatformParser.cleanEscapedUrl(videoMedia.str("media_url_https")).orEmpty()
+            val millis = videoMedia.obj("video_info")?.num("duration_millis")?.toLong() ?: 0L
+            val secs = (millis / 1000L).toInt()
+            val durLabel = if (secs > 0) String.format(Locale.US, "%d:%02d", secs / 60, secs % 60) else ""
+
+            items.add(
+                HarvestedVideoItem(
+                    id = "x_${tweetId.ifBlank { items.size.toString() }}",
+                    title = text.take(120),
+                    sourceUrl = postUrl,
+                    directMediaUrl = bestMp4,
+                    thumbnailUrl = thumb,
+                    platform = MediaPlatform.TWITTER_X,
+                    durationLabel = durLabel,
+                    author = if (screenName.isNotBlank()) "@$screenName" else userName,
+                )
+            )
+        }
+        return feedTitle to items
+    }
+
+    fun parsePinterestFeedHtml(html: String, baseUrl: String): Pair<String, List<HarvestedVideoItem>> {
+        val rawTitle = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities)?.trim()
+            ?.replace(Regex("""\s*[|\-–]\s*Pinterest$""", RegexOption.IGNORE_CASE), "")
+            ?.ifBlank { null } ?: "Pinterest Videos"
+        val normalized = html
+            .replace("""\/""", "/")
+            .replace("\\u002F", "/", ignoreCase = true)
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("&amp;", "&")
+
+        val items = mutableListOf<HarvestedVideoItem>()
+        val seenIds = mutableSetOf<String>()
+
+        // Pair numeric /pin/<id> nearby video URLs first
+        val pinIdRe = Regex("""/pin/(\d{6,})/?""")
+        val mp4Re = Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.mp4(?:\?[^"'\s\\<>]*)?""")
+        for (m in pinIdRe.findAll(normalized)) {
+            val pinId = m.groupValues[1]
+            if (!seenIds.add(pinId)) continue
+            val sliceStart = (m.range.first - 600).coerceAtLeast(0)
+            val sliceEnd = (m.range.last + 1800).coerceAtMost(normalized.length)
+            val window = normalized.substring(sliceStart, sliceEnd)
+            val nearbyMp4 = mp4Re.find(window)?.value?.let(MediaPlatformParser::cleanEscapedUrl)
+            items.add(
+                HarvestedVideoItem(
+                    id = "pin_$pinId",
+                    title = "Pinterest Pin ($pinId)",
+                    sourceUrl = "https://www.pinterest.com/pin/$pinId/",
+                    directMediaUrl = nearbyMp4,
+                    platform = MediaPlatform.PINTEREST,
+                )
+            )
+        }
+        return rawTitle to items
     }
 
     fun parseTikWmUserPostsJson(json: String, sourceUrl: String): Pair<String, List<HarvestedVideoItem>> {
@@ -344,6 +572,10 @@ object VideoHarvesterParser {
             return parseFacebookFeedHtml(html, baseUrl)
         }
 
+        if (platform == MediaPlatform.PINTEREST) {
+            return parsePinterestFeedHtml(html, baseUrl)
+        }
+
         val pageTitle = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities)?.trim()
             ?: "Scraped Page"
@@ -384,7 +616,7 @@ object VideoHarvesterParser {
 
         // 1. Social/video post links FIRST (TikTok, IG reels, FB reels/watch, YouTube watch/shorts, Pinterest pins, X status, Vimeo)
         val linkRe = Regex(
-            """href=["']([^"']*(?:/watch\?v=[A-Za-z0-9_-]{11}|/shorts/[A-Za-z0-9_-]{11}|/@[^/"']+/video/\d+|/(?:reel|reels|tv|p)/[A-Za-z0-9_-]+|/facebook\.com/watch/\?v=\d+|/videos/\d+|/pin/[A-Za-z0-9_-]+|/status/\d+|vimeo\.com/\d+)[^"']*)["']""",
+            """href=["']([^"']*(?:/watch\?v=[A-Za-z0-9_-]{11}|/shorts/[A-Za-z0-9_-]{11}|/@[^/"']+/(?:video|photo)/\d+|/(?:reel|reels|tv|p)/[A-Za-z0-9_-]+|facebook\.com/watch/\?v=\d+|/videos/\d+|/pin/\d{6,}|/(?:[^/"']+|i)/status/\d+|vimeo\.com/\d+)[^"']*)["']""",
             RegexOption.IGNORE_CASE,
         )
         for (m in linkRe.findAll(normalizedHtml)) {
@@ -463,6 +695,12 @@ object VideoHarvesterParser {
                     }
                     else -> "https://www.facebook.com/watch/?v=$fbId"
                 }
+            }
+        }
+        if (platform == MediaPlatform.YOUTUBE) {
+            val ytId = MediaPlatformParser.extractYouTubeVideoId(url)
+            if (ytId != null) {
+                return "https://www.youtube.com/watch?v=$ytId"
             }
         }
         return url

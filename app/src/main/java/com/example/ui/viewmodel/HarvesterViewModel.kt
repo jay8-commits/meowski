@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class HarvesterViewModel(
     private val harvesterService: VideoHarvesterService,
@@ -182,6 +183,7 @@ class HarvesterViewModel(
                     _state.value = HarvesterState.NeedsWebScrape(outcome.url, desired)
                 }
                 is HarvesterScrapeOutcome.Error -> {
+                    lastAutoScrapedUrl = null
                     _state.value = HarvesterState.Error(
                         message = outcome.message,
                         canUseWebScraper = outcome.canUseWebScraper,
@@ -191,9 +193,17 @@ class HarvesterViewModel(
         }
     }
 
+    fun onWebScrapeProgress(foundCount: Int) {
+        val cur = _state.value as? HarvesterState.NeedsWebScrape ?: return
+        if (foundCount > cur.foundCount) {
+            _state.value = cur.copy(foundCount = foundCount)
+        }
+    }
+
     fun onWebScrapeFinished(jsonPayload: String, resolvedUrl: String?) {
         val (title, parsedItems) = VideoHarvesterParser.parseBridgeHarvestJson(jsonPayload)
         if (parsedItems.isEmpty()) {
+            lastAutoScrapedUrl = null
             _state.value = HarvesterState.Error(
                 message = "No playable videos found on that page. Try scrolling down first or paste another URL.",
                 canUseWebScraper = true,
@@ -212,6 +222,7 @@ class HarvesterViewModel(
     }
 
     fun onWebScrapeError(message: String) {
+        lastAutoScrapedUrl = null
         _state.value = HarvesterState.Error(
             message = message,
             canUseWebScraper = true,
@@ -219,6 +230,7 @@ class HarvesterViewModel(
     }
 
     fun cancelWebScrape() {
+        lastAutoScrapedUrl = null
         _state.value = HarvesterState.Idle
     }
 
@@ -371,7 +383,9 @@ class HarvesterViewModel(
         webExtractDeferred = deferred
         _pendingWebExtract.value = url to platform
         return try {
-            deferred.await()
+            withTimeoutOrNull(20_000L) {
+                deferred.await()
+            }
         } finally {
             if (_pendingWebExtract.value?.first == url) {
                 _pendingWebExtract.value = null

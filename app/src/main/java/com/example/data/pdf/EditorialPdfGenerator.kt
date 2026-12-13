@@ -199,7 +199,7 @@ class EditorialPdfGenerator(private val context: Context) {
             letterSpacing = 0.08f
         }
         canvas.drawText(
-            "THREADPRESS · ${transcript.provider.displayName.uppercase(Locale.US)} CONVERSATION ARCHIVE",
+            "GIZMO DOWNLOADER · ${transcript.provider.displayName.uppercase(Locale.US)} CONVERSATION ARCHIVE",
             marginX,
             y + 8f,
             kickerPaint,

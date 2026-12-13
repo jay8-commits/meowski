@@ -181,19 +181,28 @@ fun MediaWebExtractorDialog(
             !lower.contains("ump=1") &&
             !lower.contains("sabr=1") &&
             !lower.contains(".jpg") &&
+            !lower.contains(".jpeg") &&
             !lower.contains(".png") &&
-            !lower.contains(".webp")
+            !lower.contains(".webp") &&
+            !lower.contains(".gif") &&
+            !lower.contains(".svg") &&
+            !lower.contains(".css") &&
+            !lower.contains(".js?") &&
+            !lower.endsWith(".js") &&
+            !lower.contains("rsrc.php")
 
         if (!isMedia) return
+        if (lower.contains("googlevideo.com") && (lower.contains("&oad=") || lower.contains("?oad=") || lower.contains("&ctier=l"))) {
+            return
+        }
 
         val normalized = when {
             lower.contains("googlevideo.com/videoplayback") -> resourceUrl
-                .replace(Regex("""&range=[^&]+"""), "")
-                .replace(Regex("""&rn=[^&]+"""), "")
-                .replace(Regex("""&rbuf=[^&]+"""), "")
-            lower.contains("fbcdn.net/v/") -> resourceUrl
-                .replace(Regex("""&bytestart=[^&]+"""), "")
-                .replace(Regex("""&byteend=[^&]+"""), "")
+                .replace(Regex("""\?(?:range|rn|rbuf)=[^&]+&"""), "?")
+                .replace(Regex("""[?&](?:range|rn|rbuf)=[^&]+"""), "")
+            lower.contains("fbcdn.net/v/") || lower.contains("cdninstagram.com/v/") -> resourceUrl
+                .replace(Regex("""\?(?:bytestart|byteend)=[^&]+&"""), "?")
+                .replace(Regex("""[?&](?:bytestart|byteend)=[^&]+"""), "")
             else -> resourceUrl
         }
 
@@ -214,13 +223,29 @@ fun MediaWebExtractorDialog(
 
     LaunchedEffect(url) {
         var elapsed = 0L
-        while (!dispatched && elapsed < 15_000L) {
+        var maxWaitMs = 15_000L
+        var switchedYtEmbed = false
+        while (!dispatched && elapsed < maxWaitMs) {
             delay(750L)
             elapsed += 750L
             if (elapsed >= 6_000L && !pageFinished && lastMainFrameError != null && interceptedUrls.isEmpty()) {
                 dispatched = true
                 latestOnError("Could not reach ${platform.displayName} ($lastMainFrameError). Please try again.")
                 return@LaunchedEffect
+            }
+            if (platform == MediaPlatform.YOUTUBE &&
+                !switchedYtEmbed &&
+                elapsed >= 6_750L &&
+                interceptedUrls.isEmpty() &&
+                !currentUrl.contains("/embed/", ignoreCase = true)
+            ) {
+                val vid = MediaPlatformParser.extractYouTubeVideoId(url)
+                if (vid != null) {
+                    switchedYtEmbed = true
+                    maxWaitMs = 19_500L
+                    pageFinished = false
+                    webViewRef?.loadUrl("https://www.youtube.com/embed/$vid?autoplay=1&mute=1")
+                }
             }
             val hasYtAudio = interceptedUrls.any {
                 val low = it.lowercase()

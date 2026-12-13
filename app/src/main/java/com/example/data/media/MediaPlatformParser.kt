@@ -37,7 +37,7 @@ object MediaPlatformParser {
     )
 
     private val ytIdRegex = Regex(
-        """(?:v=|/shorts/|/live/|/embed/|youtu\.be/)([A-Za-z0-9_-]{11})""",
+        """(?:[?&]v=|/shorts/|/live/|/embed/|youtu\.be/)([A-Za-z0-9_-]{11})""",
     )
 
     private val xStatusRegex = Regex(
@@ -55,10 +55,21 @@ object MediaPlatformParser {
         RegexOption.IGNORE_CASE,
     )
 
+    private val bareMediaHostRegex = Regex(
+        """(?:^|[\s"'<])((?:[\w\-]+\.)?(?:youtube\.com|youtu\.be|music\.youtube\.com|tiktok\.com|facebook\.com|fb\.watch|fb\.com|instagram\.com|instagr\.am|ddinstagram\.com|kkinstagram\.com|pinterest\.[a-z.]+|pin\.it|x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|reddit\.com|redd\.it|v\.redd\.it|threads\.net|threads\.com|vimeo\.com|streamable\.com)/[^\s"'<>]+)""",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun extractMediaUrl(rawInput: String): String? {
         val trimmed = rawInput.trim()
-        val match = mediaUrlRegex.find(trimmed) ?: directMediaFileRegex.find(trimmed) ?: return null
-        val cleaned = match.value.trimEnd('.', ',', ')', ']', '"', '\'', '>')
+        val match = mediaUrlRegex.find(trimmed) ?: directMediaFileRegex.find(trimmed)
+        val raw = if (match != null) {
+            match.value
+        } else {
+            val bare = bareMediaHostRegex.find(trimmed)?.groupValues?.getOrNull(1) ?: return null
+            "https://$bare"
+        }
+        val cleaned = raw.trimEnd('.', ',', ')', ']', '"', '\'', '>')
         // Avoid capturing AI share links meant for AI-to-PDF
         if (cleaned.contains("/i/grok/share/", ignoreCase = true)) return null
         if (cleaned.contains("chatgpt.com/share", ignoreCase = true)) return null
@@ -103,15 +114,20 @@ object MediaPlatformParser {
         json: String,
         sourceUrl: String,
         clientUserAgent: String? = null,
+        clientReferer: String? = null,
     ): ResolvedMediaInfo? {
         val root = parseJsonObject(json) ?: return null
-        return parseYouTubePlayerObject(root, sourceUrl, clientUserAgent)
+        return parseYouTubePlayerObject(root, sourceUrl, clientUserAgent, clientReferer)
     }
+
+    private fun extractGoogleVideoClen(url: String): Long =
+        Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
 
     private fun parseYouTubePlayerObject(
         root: JsonVal.Obj,
         sourceUrl: String,
         clientUserAgent: String? = null,
+        clientReferer: String? = null,
     ): ResolvedMediaInfo? {
         val status = root.obj("playabilityStatus")?.str("status").orEmpty()
         if (status.equals("LOGIN_REQUIRED", ignoreCase = true) ||
@@ -141,7 +157,7 @@ object MediaPlatformParser {
             if (!mime.startsWith("video/mp4")) continue
             val height = fmt.num("height")?.toInt() ?: 0
             val qLabel = fmt.str("qualityLabel").orEmpty().ifBlank { if (height > 0) "${height}p" else "MP4" }
-            val size = fmt.str("contentLength")?.toLongOrNull() ?: 0L
+            val size = fmt.str("contentLength")?.toLongOrNull() ?: extractGoogleVideoClen(directUrl)
             val id = "yt_prog_${qLabel}"
             if (seenIds.add(id)) {
                 options.add(
@@ -156,6 +172,7 @@ object MediaPlatformParser {
                         sizeBytes = size,
                         noWatermark = true,
                         customUserAgent = clientUserAgent,
+                        customReferer = clientReferer,
                     )
                 )
             }
@@ -174,7 +191,7 @@ object MediaPlatformParser {
             val mime = fmt.str("mimeType").orEmpty()
             if (mime.startsWith("audio/mp4")) {
                 val bitrate = fmt.num("bitrate") ?: 0.0
-                val size = fmt.str("contentLength")?.toLongOrNull() ?: 0L
+                val size = fmt.str("contentLength")?.toLongOrNull() ?: extractGoogleVideoClen(directUrl)
                 if (bitrate > bestAudioBitrate) {
                     bestAudioBitrate = bitrate
                     bestAudioUrl = directUrl
@@ -195,6 +212,7 @@ object MediaPlatformParser {
                             sizeBytes = size,
                             noWatermark = true,
                             customUserAgent = clientUserAgent,
+                            customReferer = clientReferer,
                         )
                     )
                 }
@@ -218,7 +236,8 @@ object MediaPlatformParser {
                 val id = "yt_hd_${height}p"
                 if (options.any { it.resolutionLabel == qLabel }) continue
                 if (seenIds.add(id)) {
-                    val vSize = fmt.str("contentLength")?.toLongOrNull() ?: 0L
+                    val vUrl = fmt.str("url")!!
+                    val vSize = fmt.str("contentLength")?.toLongOrNull() ?: extractGoogleVideoClen(vUrl)
                     options.add(
                         MediaQualityOption(
                             id = id,
@@ -227,11 +246,12 @@ object MediaPlatformParser {
                             formatType = MediaFormatType.MP4_VIDEO,
                             extension = "mp4",
                             mimeType = "video/mp4",
-                            downloadUrl = fmt.str("url")!!,
+                            downloadUrl = vUrl,
                             pairedAudioUrl = bestAudioUrl,
                             sizeBytes = if (vSize > 0) vSize + bestAudioSize else 0L,
                             noWatermark = true,
                             customUserAgent = clientUserAgent,
+                            customReferer = clientReferer,
                         )
                     )
                 }
@@ -253,6 +273,85 @@ object MediaPlatformParser {
             thumbnailUrl = thumbUrl,
             durationSeconds = duration,
             options = finalOptions,
+        )
+    }
+
+    fun parseCobaltJson(json: String, sourceUrl: String): ResolvedMediaInfo? {
+        val root = parseJsonObject(json) ?: return null
+        val status = root.str("status").orEmpty().lowercase(Locale.US)
+        if (status == "error") return null
+        val platform = detectPlatform(sourceUrl)
+        val options = mutableListOf<MediaQualityOption>()
+
+        val directUrl = root.str("url")?.takeIf { it.startsWith("http") }
+        val filename = root.str("filename").orEmpty()
+        if ((status == "tunnel" || status == "redirect" || status == "stream") && directUrl != null) {
+            val isAudio = filename.endsWith(".m4a", true) || filename.endsWith(".mp3", true)
+            options.add(
+                MediaQualityOption(
+                    id = "cobalt_main",
+                    label = if (isAudio) "Audio" else "MP4 Video (No Watermark)",
+                    resolutionLabel = if (isAudio) "AUDIO" else "HD",
+                    formatType = if (isAudio) MediaFormatType.AUDIO else MediaFormatType.MP4_VIDEO,
+                    extension = when {
+                        filename.endsWith(".mp3", true) -> "mp3"
+                        filename.endsWith(".m4a", true) -> "m4a"
+                        else -> "mp4"
+                    },
+                    mimeType = when {
+                        filename.endsWith(".mp3", true) -> "audio/mpeg"
+                        filename.endsWith(".m4a", true) -> "audio/mp4"
+                        else -> "video/mp4"
+                    },
+                    downloadUrl = directUrl,
+                    noWatermark = true,
+                )
+            )
+        } else if (status == "picker") {
+            val picker = root.arr("picker")?.list.orEmpty().mapNotNull { it as? JsonVal.Obj }
+            picker.forEachIndexed { idx, p ->
+                val pUrl = p.str("url")?.takeIf { it.startsWith("http") } ?: return@forEachIndexed
+                val pType = p.str("type").orEmpty().lowercase(Locale.US)
+                if (pType == "video" || pType.isBlank()) {
+                    options.add(
+                        MediaQualityOption(
+                            id = "cobalt_pick_$idx",
+                            label = "MP4 Video ${idx + 1}",
+                            resolutionLabel = "HD",
+                            formatType = MediaFormatType.MP4_VIDEO,
+                            extension = "mp4",
+                            mimeType = "video/mp4",
+                            downloadUrl = pUrl,
+                            noWatermark = true,
+                        )
+                    )
+                }
+            }
+            val pickerAudio = root.str("audio")?.takeIf { it.startsWith("http") }
+            if (pickerAudio != null) {
+                options.add(
+                    MediaQualityOption(
+                        id = "cobalt_audio",
+                        label = "Audio",
+                        resolutionLabel = "AUDIO",
+                        formatType = MediaFormatType.AUDIO,
+                        extension = "m4a",
+                        mimeType = "audio/mp4",
+                        downloadUrl = pickerAudio,
+                        noWatermark = true,
+                    )
+                )
+            }
+        }
+
+        if (options.isEmpty()) return null
+        val cleanTitle = filename.substringBeforeLast(".").replace("_", " ").trim()
+            .ifBlank { "${platform.displayName} Video" }
+        return ResolvedMediaInfo(
+            title = cleanTitle,
+            platform = platform,
+            sourceUrl = sourceUrl,
+            options = options,
         )
     }
 
@@ -1358,9 +1457,18 @@ object MediaPlatformParser {
             extractOgMeta(html, prop)?.let { addVideo(it, "MP4 Video (No Watermark)", "MP4") }
         }
 
-        // Fallback to full-HTML scan only if target-ID-scoped + OG extraction produced no streams
+        // Fallback to full-HTML scan ONLY if no targetId OR document has no unrelated sibling video IDs
         if (options.isEmpty()) {
-            extractFromSlice(html, normalizedHtml)
+            val hasSiblingVideoIds = if (targetId != null) {
+                val escapedId = Regex.escape(targetId)
+                Regex("""(?:"(?:id|video_id|videoId|shortcode|strong_id__)"\s*:\s*"(?!$escapedId")[A-Za-z0-9_-]{6,}")""")
+                    .containsMatchIn(normalizedHtml)
+            } else {
+                false
+            }
+            if (!hasSiblingVideoIds) {
+                extractFromSlice(html, normalizedHtml)
+            }
         }
 
         // Pinterest / Instagram / Threads original image fallback
@@ -1396,15 +1504,21 @@ object MediaPlatformParser {
 
     fun extractPinterestHlsToMp4Candidates(html: String): List<String> {
         val normalized = html.replace("""\/""", "/").replace("\\u002F", "/", ignoreCase = true)
-        val hlsRe = Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.m3u8""")
+        val hlsRe = Regex("""https://v\d*\.pinimg\.com/videos/[^"'\s\\<>]+\.m3u8(?:\?[^"'\s\\<>]*)?""")
         val out = mutableListOf<String>()
         for (m in hlsRe.findAll(normalized)) {
             val hls = cleanEscapedUrl(m.value) ?: continue
-            val mp4 = hls
-                .replace("/iht/hls/", "/mc/720p/")
-                .replace("/hls/", "/720p/")
-                .replace(Regex("""\.m3u8$""", RegexOption.IGNORE_CASE), ".mp4")
-            if (mp4 != hls) out.add(mp4)
+            val withoutQuery = hls.substringBefore("?")
+            val baseMp4 = withoutQuery.replace(Regex("""\.m3u8$""", RegexOption.IGNORE_CASE), ".mp4")
+            listOf(
+                baseMp4.replace("/iht/hls/", "/mc/720p/").replace("/iht/exphls/", "/mc/expMp4/").replace("/exphls/", "/expMp4/").replace("/hls/", "/720p/"),
+                baseMp4.replace("/iht/hls/", "/mc/expMp4/").replace("/iht/exphls/", "/iht/expMp4/").replace("/exphls/", "/mc/expMp4/").replace("/hls/", "/expMp4/"),
+                baseMp4.replace("/iht/hls/", "/iht/expMp4/").replace("/iht/exphls/", "/mc/720p/").replace("/exphls/", "/mc/expMp4/").replace("/hls/", "/mc/720p/"),
+            ).forEach { cand ->
+                if (cand != withoutQuery && !cand.contains(".m3u8", true) && !cand.contains("/exphls/", true)) {
+                    out.add(cand)
+                }
+            }
         }
         return out.distinct()
     }

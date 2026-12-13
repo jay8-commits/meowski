@@ -35,7 +35,7 @@ data class HarvestedVideoItem(
 sealed interface HarvesterState {
     data object Idle : HarvesterState
     data class Scraping(val statusText: String) : HarvesterState
-    data class NeedsWebScrape(val url: String, val targetCount: Int) : HarvesterState
+    data class NeedsWebScrape(val url: String, val targetCount: Int, val foundCount: Int = 0) : HarvesterState
     data class Ready(
         val sourceTitle: String,
         val sourceUrl: String,

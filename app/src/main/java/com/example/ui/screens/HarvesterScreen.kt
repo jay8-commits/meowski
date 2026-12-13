@@ -68,10 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,8 +88,6 @@ import com.example.domain.model.HarvestItemStatus
 import com.example.domain.model.HarvestQualityPreset
 import com.example.domain.model.HarvestedVideoItem
 import com.example.domain.model.HarvesterState
-import com.example.ui.components.HarvesterWebScraperDialog
-import com.example.ui.components.MediaWebExtractorDialog
 import com.example.ui.viewmodel.HarvesterViewModel
 import kotlinx.coroutines.launch
 
@@ -122,35 +117,6 @@ fun HarvesterScreen(
         val err = state as? HarvesterState.Error
         if (err != null) {
             snackbarHostState.showSnackbar(err.message)
-        }
-    }
-
-    val webState = state as? HarvesterState.NeedsWebScrape
-    var liveScrapedCount by remember(webState?.url) { mutableIntStateOf(0) }
-    if (webState != null) {
-        androidx.compose.runtime.key(webState.url) {
-            HarvesterWebScraperDialog(
-                url = webState.url,
-                targetCount = webState.targetCount,
-                onHarvested = { json, resolved -> viewModel.onWebScrapeFinished(json, resolved) },
-                onProgressUpdate = { liveScrapedCount = it },
-                onError = { msg -> viewModel.onWebScrapeError(msg) },
-                onDismiss = { viewModel.cancelWebScrape() },
-            )
-        }
-    }
-
-    val pendingWebExtract by viewModel.pendingWebExtract.collectAsStateWithLifecycle()
-    val extractPair = pendingWebExtract
-    if (extractPair != null) {
-        androidx.compose.runtime.key(extractPair.first) {
-            MediaWebExtractorDialog(
-                url = extractPair.first,
-                platform = extractPair.second,
-                onExtracted = { json, resolved -> viewModel.onItemWebExtracted(json, resolved) },
-                onError = { viewModel.onItemWebExtractionError() },
-                onDismiss = { viewModel.onItemWebExtractionError() },
-            )
         }
     }
 
@@ -558,8 +524,8 @@ fun HarvesterScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = if (liveScrapedCount > 0) {
-                                                "Auto-scraping videos… ($liveScrapedCount found)"
+                                            text = if (cur.foundCount > 0) {
+                                                "Auto-scraping videos… (${cur.foundCount} found)"
                                             } else {
                                                 "Deep-scanning page for videos…"
                                             },

@@ -126,6 +126,7 @@ class DownloaderViewModel(
                     _state.value = MediaDownloadState.NeedsWebExtraction(outcome.url, outcome.platform)
                 }
                 is MediaResolveOutcome.Error -> {
+                    lastAutoResolvedUrl = null
                     _state.value = MediaDownloadState.Error(
                         message = outcome.message,
                         canRetryWithBrowser = true,
@@ -149,6 +150,7 @@ class DownloaderViewModel(
             ?: _urlInput.value.trim()
         val info = MediaPlatformParser.parseBridgeMediaJson(jsonPayload, targetUrl)
         if (info == null || info.options.isEmpty()) {
+            lastAutoResolvedUrl = null
             _state.value = MediaDownloadState.Error(
                 message = "No playable video or image stream found on this page.",
                 canRetryWithBrowser = true,
@@ -159,10 +161,12 @@ class DownloaderViewModel(
     }
 
     fun onBridgeMediaError(message: String) {
+        lastAutoResolvedUrl = null
         _state.value = MediaDownloadState.Error(message = message, canRetryWithBrowser = true)
     }
 
     fun cancelWebExtractor() {
+        lastAutoResolvedUrl = null
         _state.value = MediaDownloadState.Idle
     }
 
@@ -204,6 +208,7 @@ class DownloaderViewModel(
                     needsManualSavePrompt = saved.needsManualSavePrompt,
                 )
             } catch (e: Exception) {
+                lastAutoResolvedUrl = null
                 _state.value = MediaDownloadState.Error(
                     message = e.message ?: "Download failed. Try another quality or re-open the link.",
                     canRetryWithBrowser = true,
